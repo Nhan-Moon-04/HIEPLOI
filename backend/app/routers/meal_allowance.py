@@ -390,8 +390,8 @@ async def get_meal_allowance(
                         
                         emp_meal_count += nu_res.meal_count
 
-                # XNU: cộng thêm tiền ăn OT thủ công nếu có config
-                if nu_res.shift_code == "XNU":
+                # XNU / TD / TXTD: cộng thêm tiền ăn OT thủ công nếu có config
+                if nu_res.shift_code in ("XNU", "TD", "TXTD"):
                     xot = xot_map.get((emp.id, work_date))
                     if xot and xot.meal_count and xot.meal_count > 0:
                         ot_meal = 35000.0 * int(xot.meal_count)

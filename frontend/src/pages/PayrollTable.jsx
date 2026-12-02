@@ -697,7 +697,7 @@ export default function PayrollTable() {
       return rawOtHours;
     }
     const code = String(row?.shift_code || '').trim().toUpperCase();
-    const isNuCode = ['NU', 'NUT1', 'NUT2', 'NU1', 'NU2', 'NU3', 'NUN', 'XNU'].includes(code) || code.startsWith('NU');
+    const isNuCode = ['NU', 'NUT1', 'NUT2', 'NU1', 'NU2', 'NU3', 'NUN'].includes(code);
     if (!isNuCode) {
       return rawOtHours;
     }

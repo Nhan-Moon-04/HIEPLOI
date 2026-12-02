@@ -1,3 +1,4 @@
+import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import datetime, date, timedelta, time
@@ -6,6 +7,8 @@ from typing import Optional
 
 NU_SHIFT_CODE = "NU"
 XNU_SHIFT_CODE = "XNU"
+TD_SHIFT_CODE = "TD"
+TXTD_SHIFT_CODE = "TXTD"
 
 NU_MORNING_MODE = "morning"
 NU_NIGHT_MODE = "night"
@@ -16,8 +19,10 @@ XNU_MODE_3 = "xnu_shift3"
 XNU_MODE_1_2 = "xnu_shift1_2"
 XNU_MODE_2_3 = "xnu_shift2_3"
 XNU_MODE_3_1 = "xnu_shift3_1"
+TD_MODE_X = "td_x"
 
-NU_DYNAMIC_SHIFT_CODES = {"NU", "NUT1", "NUT2", "NU1", "NU2", "NU3", "NUN", "XNU"}
+TD_DYNAMIC_SHIFT_CODES = {TD_SHIFT_CODE, TXTD_SHIFT_CODE}
+NU_DYNAMIC_SHIFT_CODES = {"NU", "NUT1", "NUT2", "NU1", "NU2", "NU3", "NUN", "XNU", TD_SHIFT_CODE, TXTD_SHIFT_CODE}
 
 NU_STANDARD_HOURS = 8.0
 NU_MAX_OT_HOURS = 4.0  # Ca NU tối đa 12h = 8h standard + 4h OT
@@ -66,10 +71,19 @@ class NuShiftDayResult:
     is_irregular: bool = False  # True = giờ làm bất thường, cần duyệt
     is_double_shift: bool = False  # True = làm 2 ca liên tục (XNU)
     double_shift_desc: Optional[str] = None  # Chi tiết 2 ca liên tục
+    resolved_shift_code: Optional[str] = None  # Ca thực tế nhận diện cho TD/TXTD: X, TX2, XNU, NU
 
 
 def is_nu_dynamic_shift_code(code):
     return str(code or "").strip().upper() in NU_DYNAMIC_SHIFT_CODES
+
+
+def is_td_dynamic_shift_code(code):
+    return str(code or "").strip().upper() in TD_DYNAMIC_SHIFT_CODES
+
+
+def is_txtd_shift_code(code):
+    return str(code or "").strip().upper() == TXTD_SHIFT_CODE
 
 
 def _is_midday_check(event_time):
@@ -88,8 +102,66 @@ def _is_morning_check(event_time):
     return hour <= 8
 
 
+def _round_ot_minutes_td(raw_minutes: float) -> float:
+    """Quy tắc làm tròn OT chuẩn: <= 15p → 0h, sau đó làm tròn lên mỗi 0.5h."""
+    if raw_minutes <= 15:
+        return 0.0
+    return math.ceil((raw_minutes - 15) / 30.0) * 0.5
+
+
 def _detect_daily_mode(today_events, next_day_events, is_sunday=False, shift_code=None):
-    is_xnu = (shift_code == XNU_SHIFT_CODE)
+    code_upper = str(shift_code or "").strip().upper()
+    is_td = code_upper in TD_DYNAMIC_SHIFT_CODES
+    is_xnu = (code_upper == XNU_SHIFT_CODE)
+
+    if is_td:
+        if not today_events:
+            return None, False
+
+        first_t = today_events[0]
+        last_t = today_events[-1]
+        first_min = first_t.hour * 60 + first_t.minute
+        last_min = last_t.hour * 60 + last_t.minute
+        span_hours = (last_t - first_t).total_seconds() / 3600.0
+        has_midday = any(10 <= item.hour <= 13 for item in today_events)
+        has_lunch_x = any(10 * 60 + 45 <= (item.hour * 60 + item.minute) <= 12 * 60 + 30 for item in today_events)
+        has_xnu_mid_change = any(13 * 60 + 15 <= (item.hour * 60 + item.minute) <= 15 * 60 + 15 for item in today_events)
+        has_a_next = any(item.hour < 8 for item in next_day_events)
+
+        # 1. Ca đêm: tất cả quẹt trong ngày đều >= 17:00
+        if first_min >= 17 * 60:
+            if first_min >= 20 * 60:
+                return XNU_MODE_3, False
+            # 17:00 - 19:59: nếu ra sáng hôm sau (< 8h) hoặc không có quẹt >= 20h cùng ngày → Ca NU tối (18:00-06:00)
+            if has_a_next or not any(item.hour >= 20 for item in today_events):
+                return NU_NIGHT_MODE, False
+            return XNU_MODE_2, False
+
+        # 2. Làm 2 ca liên tục XNU (Ca 1 & Ca 2: 06:00 - 22:00)
+        if first_min < 10 * 60 and last_min >= 20 * 60 and span_hours >= 13.0:
+            if first_min < 6 * 60 + 25 or has_xnu_mid_change or not has_lunch_x:
+                return XNU_MODE_1_2, has_midday
+
+        # 3. Bắt đầu từ trưa/chiều (>= 10:00)
+        if first_min >= 10 * 60:
+            if first_min >= 12 * 60 + 30 or last_min >= 19 * 60:
+                return XNU_MODE_2, False
+            return TD_MODE_X, has_midday
+
+        # 4. Bắt đầu buổi sáng (< 10:00): phân biệt Ca X (07:00-16:00), Ca NU sáng (06:00-18:00), Ca XNU Ca 1 (06:00-14:00)
+        # Vào từ 06:25 trở đi (quanh 7h) → Ca X (hoặc TX2 trong TXTD), dù ra 16h hay 18h+ (sau 16h tính OT)
+        if first_min >= 6 * 60 + 25:
+            return TD_MODE_X, has_midday
+
+        # Vào sớm trước 06:25 (quanh 6h):
+        # - Ra >= 17:30 → Ca NU sáng (06:00-18:00)
+        if last_min >= 17 * 60 + 30:
+            return NU_MORNING_MODE, has_midday
+        # - Có quẹt nghỉ trưa Ca X (10:45-12:30) và ra 15:30-17:29 → Ca X (07:00-16:00)
+        if has_lunch_x and last_min >= 15 * 60 + 30:
+            return TD_MODE_X, has_midday
+        # - Còn lại (ra quanh 14:00-15:30 hoặc không có nghỉ trưa Ca X) → Ca XNU Ca 1 (06:00-14:00)
+        return XNU_MODE_1, has_midday
     
     if is_xnu:
         if not today_events:
@@ -208,6 +280,12 @@ def _fallback_mode(today_events, is_sunday=False):
 
 
 def _pick_check_times(mode, today_events, next_day_events, is_sunday=False):
+    if mode == TD_MODE_X:
+        # 07:00 - 16:00 (Ca X / TX2 trong TD / TXTD)
+        if not today_events:
+            return None, None
+        return today_events[0], today_events[-1]
+
     if mode == XNU_MODE_1:
         # 06:00 - 14:00
         check_in = next((item for item in today_events if item.hour < 10), (today_events[0] if today_events else None))
@@ -281,7 +359,19 @@ def _pick_check_times(mode, today_events, next_day_events, is_sunday=False):
 
 
 def _build_shift_name(mode, shift_code):
-    if shift_code == XNU_SHIFT_CODE:
+    code = (shift_code or NU_SHIFT_CODE).upper()
+    if code in TD_DYNAMIC_SHIFT_CODES:
+        if mode == TD_MODE_X:
+            return "Ca TXTD - Ca TX2/X (07:00-16:00)" if code == TXTD_SHIFT_CODE else "Ca TD - Ca X (07:00-16:00)"
+        if mode == XNU_MODE_1: return f"Ca {code} - Ca XNU 1 (06:00-14:00)"
+        if mode == XNU_MODE_2: return f"Ca {code} - Ca XNU 2 (14:00-22:00)"
+        if mode == XNU_MODE_3: return f"Ca {code} - Ca XNU 3 (22:00-06:00)"
+        if mode == XNU_MODE_1_2: return f"Ca {code} - 2 ca liên tục XNU (06:00-22:00: Ca 1 & Ca 2)"
+        if mode == NU_MORNING_MODE: return f"Ca {code} - Ca NU Sáng (06:00-18:00)"
+        if mode == NU_NIGHT_MODE: return f"Ca {code} - Ca NU Tối (18:00-06:00)"
+        return f"Ca {code} ({code})"
+
+    if code == XNU_SHIFT_CODE:
         if mode == XNU_MODE_1: return "Ca XNU - Ca 1 (06:00-14:00)"
         if mode == XNU_MODE_2: return "Ca XNU - Ca 2 (14:00-22:00)"
         if mode == XNU_MODE_3: return "Ca XNU - Ca 3 (22:00-06:00)"
@@ -289,7 +379,6 @@ def _build_shift_name(mode, shift_code):
         return "Ca XNU (XNU)"
 
     mode_label = "sang" if mode == NU_MORNING_MODE else "toi"
-    code = (shift_code or NU_SHIFT_CODE).upper()
 
     if code == "NUT1":
         return f"Ca nu {mode_label} +1h OT (NUT1)"
@@ -371,6 +460,14 @@ def _build_result(mode, week_mode, shift_code, has_midday_check, warning_note, c
     is_irregular = False
     is_double_shift = False
     double_shift_desc = None
+    resolved_shift_code = None
+    if code in TD_DYNAMIC_SHIFT_CODES:
+        if mode == TD_MODE_X:
+            resolved_shift_code = "TX2" if code == TXTD_SHIFT_CODE else "X"
+        elif mode in (XNU_MODE_1, XNU_MODE_2, XNU_MODE_3, XNU_MODE_1_2):
+            resolved_shift_code = "XNU"
+        else:
+            resolved_shift_code = "NU"
     
     if not check_in and not check_out:
         overtime_hours = 0.0
@@ -384,8 +481,75 @@ def _build_result(mode, week_mode, shift_code, has_midday_check, warning_note, c
         )
         overtime_hours += NU_EXTRA_OT_BY_CODE.get(code, 0.0)
         
+        # --- Xử lý Ca X / TX2 bên trong TD / TXTD (07:00-16:00) ---
+        if mode == TD_MODE_X:
+            is_tx_mode = (code == TXTD_SHIFT_CODE)
+            if check_in and check_out:
+                shift_end_dt = datetime.combine(check_in.date(), time(16, 0))
+                ot_checkout = 0.0
+                if check_out > shift_end_dt:
+                    raw_min = (check_out - shift_end_dt).total_seconds() / 60.0
+                    if not is_tx_mode:
+                        raw_min -= 30.0
+                    ot_checkout = _round_ot_minutes_td(raw_min)
+                    if not is_tx_mode and ot_checkout < 1.0:
+                        ot_checkout = 0.0
+
+                ot_early = 0.0
+                if is_tx_mode:
+                    # TX2: OT vào sớm trước 07:00 (làm tròn 30p gần nhất, >= 1h)
+                    m = check_in.minute
+                    if m <= 15:
+                        eff_in = check_in.replace(minute=0, second=0, microsecond=0)
+                    elif m <= 45:
+                        eff_in = check_in.replace(minute=30, second=0, microsecond=0)
+                    else:
+                        eff_in = check_in.replace(hour=(check_in.hour + 1) % 24, minute=0, second=0, microsecond=0)
+                    shift_start_dt = datetime.combine(check_in.date(), time(7, 0))
+                    if eff_in < shift_start_dt:
+                        early_h = (shift_start_dt - eff_in).total_seconds() / 3600.0
+                        early_h = math.floor(early_h * 2 + 0.5) / 2.0
+                        if early_h >= 1.0:
+                            ot_early = early_h
+
+                overtime_hours = ot_checkout + ot_early
+            else:
+                overtime_hours = 0.0
+
+            if is_tx_mode:
+                # TX2 tự động tiền ăn: sáng (< 9h) + tối (ra >= 17:46 hoặc OT >= 3h)
+                has_morning = bool(check_in and check_in.hour < 9)
+                co_rounds_to_18h = bool(
+                    check_out and check_in and (
+                        check_out.date() > check_in.date()
+                        or (check_out.hour * 60 + check_out.minute) >= 17 * 60 + 46
+                    )
+                )
+                has_late = bool(
+                    co_rounds_to_18h
+                    or (check_in and check_in.hour >= 18)
+                    or (not is_sunday and overtime_hours >= 3.0)
+                )
+                meal_count = (1 if has_morning else 0) + (1 if has_late else 0)
+            else:
+                # Ca X chuẩn: 1 bữa chính (tăng ca dùng ot_eligible / xot)
+                meal_count = 1 if check_in else 0
+            meal_allowance = 35000.0 * meal_count
+            night_allowance = 0.0
+
+            if check_in and check_out:
+                worked_hours = _hours_between(check_in, check_out)
+                if worked_hours < XNU_MIN_HOURS_THRESHOLD:
+                    is_irregular = True
+                    meal_allowance = 0.0
+                    meal_count = 0
+            elif check_in or check_out:
+                is_irregular = True
+                meal_allowance = 0.0
+                meal_count = 0
+
         # --- Xử lý làm 2 ca liên tục cho XNU (Ca 1 & Ca 2: 06:00-22:00) ---
-        if mode == XNU_MODE_1_2:
+        elif mode == XNU_MODE_1_2:
             is_double_shift = True
             is_irregular = False
             if is_sunday:
@@ -481,8 +645,33 @@ def _build_result(mode, week_mode, shift_code, has_midday_check, warning_note, c
                 meal_allowance = 0.0
                 meal_count = 0
 
+        # Quy tắc OT >= 1h cho XNU và NU bên trong TD / TXTD (ngày thường)
+        if not is_sunday and code in TD_DYNAMIC_SHIFT_CODES and mode in (XNU_MODE_1, XNU_MODE_2, XNU_MODE_3):
+            if check_in and check_out:
+                end_map = {
+                    XNU_MODE_1: (time(14, 0), False),
+                    XNU_MODE_2: (time(22, 0), False),
+                    XNU_MODE_3: (time(6, 0), True),
+                }
+                end_t, ends_next = end_map[mode]
+                shift_end_dt = datetime.combine(
+                    check_in.date() + timedelta(days=1) if ends_next else check_in.date(),
+                    end_t,
+                )
+                if check_out > shift_end_dt:
+                    raw_min = (check_out - shift_end_dt).total_seconds() / 60.0
+                    ot_calc = _round_ot_minutes_td(raw_min)
+                    overtime_hours = ot_calc if ot_calc >= 1.0 else 0.0
+                else:
+                    overtime_hours = 0.0
+            else:
+                overtime_hours = 0.0
+        elif not is_sunday and code in TD_DYNAMIC_SHIFT_CODES and mode in (NU_MORNING_MODE, NU_NIGHT_MODE):
+            if overtime_hours < 1.0:
+                overtime_hours = 0.0
+
         # Quy tắc Chủ Nhật: nếu có làm thì mặc định 8h OT cho ca XNU và NU
-        if is_sunday and mode != XNU_MODE_1_2:
+        if is_sunday and mode not in (XNU_MODE_1_2, TD_MODE_X):
             standard_hours = 0.0
             if check_in and check_out:
                 worked_hours = _hours_between(check_in, check_out)
@@ -520,6 +709,7 @@ def _build_result(mode, week_mode, shift_code, has_midday_check, warning_note, c
         is_irregular=is_irregular,
         is_double_shift=is_double_shift,
         double_shift_desc=double_shift_desc,
+        resolved_shift_code=resolved_shift_code,
     )
 
 

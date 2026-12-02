@@ -20,6 +20,7 @@ from app.models.user import AppUser, UserRole
 from app.middleware.auth import get_current_user, require_roles
 from app.services.nu_shift import (
     is_nu_dynamic_shift_code,
+    is_td_dynamic_shift_code,
     build_nu_shift_day_results,
     calculate_nu_shift_details,
     XNU_MODE_1,
@@ -28,6 +29,8 @@ from app.services.nu_shift import (
     XNU_MODE_1_2,
     XNU_MODE_2_3,
     XNU_MODE_3_1,
+    TD_MODE_X,
+    TXTD_SHIFT_CODE,
 )
 from app.utils.audit_helper import log_audit
 from pydantic import BaseModel
@@ -806,7 +809,9 @@ async def get_attendance(
                     ev["notes"] = f"{ev['notes']} | {nu_res.warning_note}" if ev["notes"] else nu_res.warning_note
                 
                 # Ensure notes mention correct shift mode
-                if nu_res.mode in (XNU_MODE_1, XNU_MODE_2, XNU_MODE_3):
+                if nu_res.mode == TD_MODE_X:
+                    mode_note = "Ca TX2/X (07:00-16:00)" if nu_res.shift_code == TXTD_SHIFT_CODE else "Ca X (07:00-16:00)"
+                elif nu_res.mode in (XNU_MODE_1, XNU_MODE_2, XNU_MODE_3):
                     mode_note = {
                         XNU_MODE_1: "Ca 1",
                         XNU_MODE_2: "Ca 2",
@@ -859,8 +864,20 @@ async def get_attendance(
             manual_ot_end_time_val = str(xot.ot_end_time)[:5] if xot and xot.ot_end_time else None
 
             # Cộng thêm tiền ăn OT nếu có config xot, hoặc đánh dấu ot/night eligible
-            # XNU cũng hỗ trợ OT thủ công (lâu lâu tăng ca)
-            is_xnu_shift = nu_res is not None and nu_res.shift_code == "XNU"
+            # XNU và TD (khi nhận diện XNU hoặc Ca X) cũng hỗ trợ OT thủ công
+            is_xnu_shift = (
+                nu_res is not None
+                and (
+                    nu_res.shift_code == "XNU"
+                    or (
+                        is_td_dynamic_shift_code(nu_res.shift_code)
+                        and (
+                            nu_res.mode in (XNU_MODE_1, XNU_MODE_2, XNU_MODE_3, XNU_MODE_1_2)
+                            or (nu_res.mode == TD_MODE_X and nu_res.shift_code != TXTD_SHIFT_CODE)
+                        )
+                    )
+                )
+            )
             is_auto_shift = (nu_res is not None and not is_xnu_shift) or (cell_shift_code or "").upper() in DRIVER_AUTO_OT_SHIFT_CODES
             ot_eligible_val = False
             night_eligible_val = False
@@ -906,10 +923,11 @@ async def get_attendance(
                         if end_t and end_t.hour >= 23:
                             ev["night_allowance"] = (ev["night_allowance"] or 0) + night_allowance_rate
                 elif check_out_dt:
-                    # Xác định giờ kết thúc ca XNU để detect OT
+                    # Xác định giờ kết thúc ca XNU / TD-X để detect OT
                     xnu_shift_ends = {
                         XNU_MODE_1: time(14, 0),
                         XNU_MODE_2: time(22, 0),
+                        TD_MODE_X: time(16, 0),
                     }
                     xnu_end_t = xnu_shift_ends.get(nu_res.mode)
                     if xnu_end_t:
@@ -1001,7 +1019,11 @@ async def get_attendance(
                         pass
 
             if nu_res and ev["status"] != "absent":
-                if nu_res.mode == XNU_MODE_1:
+                if nu_res.mode == TD_MODE_X:
+                    s_start_val, s_end_val = "07:00", "16:00"
+                elif nu_res.mode == XNU_MODE_1_2:
+                    s_start_val, s_end_val = "06:00", "22:00"
+                elif nu_res.mode == XNU_MODE_1:
                     s_start_val, s_end_val = "06:00", "14:00"
                 elif nu_res.mode == XNU_MODE_2:
                     s_start_val, s_end_val = "14:00", "22:00"

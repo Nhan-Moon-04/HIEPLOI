@@ -20,8 +20,10 @@ from app.models.user import AppUser, UserRole
 from app.middleware.auth import get_current_user
 from app.routers.attendance import evaluate_attendance, parse_time, check_holiday_applies_to_employee
 from app.services.nu_shift import (
-    is_nu_dynamic_shift_code, build_nu_shift_day_results,
-    XNU_MODE_1, XNU_MODE_2, XNU_MODE_3, XNU_MODE_1_2, NU_MORNING_MODE, NU_NIGHT_MODE, NU_STANDARD_HOURS,
+    is_nu_dynamic_shift_code, is_td_dynamic_shift_code, is_txtd_shift_code,
+    build_nu_shift_day_results,
+    XNU_MODE_1, XNU_MODE_2, XNU_MODE_3, XNU_MODE_1_2, TD_MODE_X,
+    NU_MORNING_MODE, NU_NIGHT_MODE, NU_STANDARD_HOURS,
 )
 from pydantic import BaseModel
 
@@ -216,7 +218,7 @@ async def _compute_actual_ot(month_key: str, db: AsyncSession, current_user) -> 
             ov_id = override_map.get((emp.id, d))
             if ov_id:
                 s = shifts_by_id.get(ov_id)
-                if s:
+                if s and is_nu_dynamic_shift_code(s.code):
                     nu_shift_code_map[(emp.id, dt)] = s.code
             elif default_shift and is_nu_dynamic_shift_code(default_shift.code):
                 nu_shift_code_map[(emp.id, dt)] = default_shift.code
@@ -306,11 +308,44 @@ async def _compute_actual_ot(month_key: str, db: AsyncSession, current_user) -> 
             if is_sunday:
                 is_tx  = bool(shift and (shift.code or "").upper() in _TX_CODES)
                 s_code = (shift_code or "").upper()
+                is_td  = is_td_dynamic_shift_code(s_code)
                 is_xnu = bool(shift and (shift.code or "").upper() == "XNU") or s_code == "XNU"
                 is_nu_sun = is_nu_dynamic_shift_code(s_code) or bool(nu_res)
 
                 # Xác định lịch ca và giờ OT cho chủ nhật
-                if is_xnu and nu_res:
+                if is_td and nu_res:
+                    if nu_res.resolved_shift_code:
+                        shift_code = f"{s_code} ({nu_res.resolved_shift_code})"
+                    if nu_res.mode == TD_MODE_X:
+                        s_start_dt = datetime.combine(dt, time(7, 0))
+                        s_end_dt   = datetime.combine(dt, time(16, 0))
+                        shift_hours_str = "07:00-16:00"
+                        if is_txtd_shift_code(s_code):
+                            effective_in = _round_nearest_30min(check_in_dt)
+                        elif check_in_dt <= s_start_dt + timedelta(minutes=15):
+                            effective_in = s_start_dt
+                        else:
+                            effective_in = _ceil_30min(check_in_dt)
+                        raw_h = max((check_out_dt - effective_in).total_seconds() / 3600.0, 0.0)
+                        if effective_in < (s_end_dt - timedelta(hours=5)):
+                            raw_h = max(raw_h - 0.5, 0.0)
+                        ot_hours = _to_half(raw_h)
+                    elif nu_res.mode == XNU_MODE_1_2:
+                        shift_hours_str = "06:00-22:00"
+                        ot_hours = 16.0
+                    elif nu_res.mode in _XNU_SCHEDULE:
+                        s_start_t, s_end_t, s_next = _XNU_SCHEDULE[nu_res.mode]
+                        s_start_dt = datetime.combine(dt, s_start_t)
+                        shift_hours_str = f"{s_start_t.strftime('%H:%M')}-{s_end_t.strftime('%H:%M')}"
+                        effective_in = s_start_dt if check_in_dt <= s_start_dt + timedelta(minutes=15) else _ceil_30min(check_in_dt)
+                        raw_h = max((check_out_dt - effective_in).total_seconds() / 3600.0, 0.0)
+                        ot_hours = max(8.0, _to_half(raw_h)) if raw_h >= 6.0 else _to_half(raw_h)
+                    else:
+                        shift_hours_str = "18:00-06:00" if nu_res.mode == NU_NIGHT_MODE else "06:00-18:00"
+                        effective_in = _round_nearest_30min(check_in_dt)
+                        raw_h = max((check_out_dt - effective_in).total_seconds() / 3600.0, 0.0)
+                        ot_hours = max(8.0, _to_half(raw_h)) if raw_h >= 6.0 else _to_half(raw_h)
+                elif is_xnu and nu_res:
                     if nu_res.mode == XNU_MODE_1_2:
                         shift_hours_str = "06:00-22:00"
                         ot_hours = 16.0
@@ -371,9 +406,56 @@ async def _compute_actual_ot(month_key: str, db: AsyncSession, current_user) -> 
             else:
                 s_code = (shift_code or "").upper()
                 is_tx = s_code in _TX_CODES
+                is_td = is_td_dynamic_shift_code(s_code)
                 is_nu = is_nu_dynamic_shift_code(s_code) or bool(nu_res)
 
-                if is_nu and s_code != "XNU":
+                if is_td and nu_res:
+                    if nu_res.resolved_shift_code:
+                        shift_code = f"{s_code} ({nu_res.resolved_shift_code})"
+                    if nu_res.mode == TD_MODE_X:
+                        shift_hours_str = "07:00-16:00"
+                        shift_end_dt = datetime.combine(dt, time(16, 0))
+                        if is_txtd_shift_code(s_code):
+                            # TXTD khi là X/TX2: tính OT theo quy tắc tài xế (không trừ 30p, không lọc < 1h)
+                            ot_checkout = 0.0
+                            if check_out_dt > shift_end_dt:
+                                raw_min = (check_out_dt - shift_end_dt).total_seconds() / 60.0
+                                ot_checkout = _round_ot_minutes(raw_min)
+                            ot_early = 0.0
+                            shift_start_dt = datetime.combine(dt, time(7, 0))
+                            effective_in = _round_nearest_30min(check_in_dt)
+                            if effective_in < shift_start_dt:
+                                early_hours = (shift_start_dt - effective_in).total_seconds() / 3600.0
+                                ot_early = _to_half(early_hours)
+                                if ot_early < 1.0:
+                                    ot_early = 0.0
+                            ot_hours = ot_checkout + ot_early
+                        else:
+                            # TD khi là Ca X: trừ 30p nghỉ ngơi, làm tròn, chỉ tính nếu >= 1h
+                            ot_checkout = 0.0
+                            if check_out_dt > shift_end_dt:
+                                raw_min = (check_out_dt - shift_end_dt).total_seconds() / 60.0 - 30
+                                ot_checkout = _round_ot_minutes(raw_min)
+                            ot_hours = ot_checkout if ot_checkout >= 1.0 else 0.0
+                    elif nu_res.mode == XNU_MODE_1_2:
+                        shift_hours_str = "06:00-22:00"
+                        ot_hours = 8.0
+                    elif nu_res.mode in _XNU_SCHEDULE:
+                        s_start_t, s_end_t, s_next = _XNU_SCHEDULE[nu_res.mode]
+                        shift_hours_str = f"{s_start_t.strftime('%H:%M')}-{s_end_t.strftime('%H:%M')}"
+                        shift_end_dt = datetime.combine(dt + timedelta(days=1) if s_next else dt, s_end_t)
+                        # TD & TXTD khi là XNU: làm tròn trực tiếp từ giờ hết ca, chỉ tính OT nếu >= 1h
+                        ot_checkout = 0.0
+                        if check_out_dt > shift_end_dt:
+                            raw_min = (check_out_dt - shift_end_dt).total_seconds() / 60.0
+                            ot_checkout = _round_ot_minutes(raw_min)
+                        ot_hours = ot_checkout if ot_checkout >= 1.0 else 0.0
+                    else:
+                        # TD & TXTD khi là NU: chỉ tính OT nếu >= 1h
+                        shift_hours_str = "18:00-06:00" if nu_res.mode == NU_NIGHT_MODE else "06:00-18:00"
+                        ot_val = _nu_display_ot_hours(nu_res.mode, check_in_dt, check_out_dt)
+                        ot_hours = ot_val if ot_val >= 1.0 else 0.0
+                elif is_nu and s_code != "XNU":
                     mode = nu_res.mode if nu_res else (
                         NU_NIGHT_MODE if (check_in_dt.hour >= 17 or check_out_dt < check_in_dt) else NU_MORNING_MODE
                     )
@@ -624,7 +706,8 @@ async def get_overtime(
                 override_id = override_map.get((emp.id, d))
                 if override_id:
                     s = shifts_by_id.get(override_id)
-                    if s: nu_shift_code_map[(emp.id, dt)] = s.code
+                    if s and is_nu_dynamic_shift_code(s.code):
+                        nu_shift_code_map[(emp.id, dt)] = s.code
                 elif default_shift and is_nu_dynamic_shift_code(default_shift.code):
                     nu_shift_code_map[(emp.id, dt)] = default_shift.code
 
@@ -742,7 +825,7 @@ async def get_overtime(
                     if ot_hours <= 0 and shift and is_nu_dynamic_shift_code(shift.code):
                         ot_hours = float(shift.default_overtime_hours or 0)
 
-                if nu_res and shift and is_nu_dynamic_shift_code(shift.code):
+                if nu_res and shift and is_nu_dynamic_shift_code(shift.code) and (shift.code or "").upper() not in ("XNU", "TD", "TXTD"):
                     shift_hours_str = "18:00-06:00" if nu_res.mode == NU_NIGHT_MODE else "06:00-18:00"
                     ot_hours = _nu_display_ot_hours(nu_res.mode, check_in_dt, check_out_dt)
                     if ot_style == "new":
