@@ -92,7 +92,7 @@ def _detect_daily_mode(today_events, next_day_events, is_sunday=False, shift_cod
     is_xnu = (shift_code == XNU_SHIFT_CODE)
     
     if is_xnu:
-        if not today_events and not next_day_events:
+        if not today_events:
             return None, False
 
         # --- Phát hiện XNU làm 2 ca liên tục (16 tiếng: tăng ca) ---
@@ -123,6 +123,14 @@ def _detect_daily_mode(today_events, next_day_events, is_sunday=False, shift_cod
             if not has_ca3_entry:
                 has_midday = any(10 <= item.hour <= 13 for item in today_events)
                 return XNU_MODE_1, has_midday
+
+        # Ca3 vào sớm (17h-18h) + ra sáng hôm sau (< 8h), không có quẹt tối >= 20h hoặc quẹt ban ngày < 17h
+        if (
+            all(item.hour >= 17 for item in today_events)
+            and not any(item.hour >= 20 for item in today_events)
+            and any(item.hour < 8 for item in next_day_events)
+        ):
+            return XNU_MODE_3, False
 
         if has_c_today and has_a_next and not has_b_today:
             return XNU_MODE_3, False
@@ -214,8 +222,16 @@ def _pick_check_times(mode, today_events, next_day_events, is_sunday=False):
         
     if mode == XNU_MODE_3:
         # 22:00 - 06:00 (next day)
+        # Không lấy giờ ra từ ngày hôm sau nếu hôm nay không có log vào (tránh duplicate giờ vào của ngày hôm sau)
+        if not today_events:
+            return None, None
         check_in = next((item for item in today_events if item.hour >= 20), (today_events[0] if today_events else None))
-        check_out = next((item for item in next_day_events if item.hour < 10), None)
+        if not check_in:
+            return None, None
+        # Nếu ngày hôm sau có ca ban ngày (>= 10h), chỉ lấy giờ ra < 8h (giờ đã tách khỏi ngày hôm sau)
+        next_has_daytime = any(item.hour >= 10 for item in next_day_events)
+        checkout_cutoff = 8 if next_has_daytime else 10
+        check_out = next((item for item in next_day_events if item.hour < checkout_cutoff), None)
         return check_in, check_out
 
     if mode == XNU_MODE_1_2:
@@ -245,6 +261,8 @@ def _pick_check_times(mode, today_events, next_day_events, is_sunday=False):
         return check_in, check_out
 
     # Night mode: check-in belongs to the current date evening, check-out belongs to next day.
+    if not today_events:
+        return None, None
     evening_candidates = [item for item in today_events if item.hour >= 15]
     next_day_candidates = [item for item in next_day_events if item.hour <= 12]
 
@@ -253,9 +271,8 @@ def _pick_check_times(mode, today_events, next_day_events, is_sunday=False):
     if is_sunday and not evening_candidates:
         return None, None
 
-    check_in = evening_candidates[0] if evening_candidates else (today_events[-1] if today_events else None)
-    # If check_in is a morning punch on Sunday, ignore it for the Sunday work date
-    if is_sunday and check_in and check_in.hour < 12:
+    check_in = evening_candidates[0] if evening_candidates else None
+    if not check_in:
         return None, None
 
     check_out = next_day_candidates[0] if next_day_candidates else None
@@ -423,18 +440,18 @@ def _build_result(mode, week_mode, shift_code, has_midday_check, warning_note, c
                 meal_count = 0
                 
         elif mode == XNU_MODE_3:
-            # Ca 3 (22:00-06:00): luôn 1 bữa
+            # Ca 3 (22:00-06:00): luôn 1 bữa nếu đủ cả giờ vào và giờ ra
             meal_count = 1
             meal_allowance = 35000.0
             
-            # Kiểm tra bất thường
+            # Kiểm tra bất thường (thiếu giờ vào hoặc thiếu giờ ra hoặc < 6h)
             if check_in and check_out:
                 worked_hours = _hours_between(check_in, check_out)
                 if worked_hours < XNU_MIN_HOURS_THRESHOLD:
                     is_irregular = True
                     meal_allowance = 0.0
                     meal_count = 0
-            elif check_in and not check_out:
+            elif check_in or check_out:
                 is_irregular = True
                 meal_allowance = 0.0
                 meal_count = 0
@@ -452,14 +469,14 @@ def _build_result(mode, week_mode, shift_code, has_midday_check, warning_note, c
             meal_count = (1 if meal_has_morning else 0) + (1 if meal_has_late else 0)
             meal_allowance = 35000.0 * meal_count
 
-            # Kiểm tra giờ bất thường / làm không đủ ca cho NU (worked_hours < 5.0h hoặc thiếu check-out)
+            # Kiểm tra giờ bất thường / làm không đủ ca cho NU (worked_hours < 6.0h hoặc thiếu vào/ra)
             if check_in and check_out:
                 worked_hours = _hours_between(check_in, check_out)
                 if worked_hours < XNU_MIN_HOURS_THRESHOLD:
                     is_irregular = True
                     meal_allowance = 0.0
                     meal_count = 0
-            elif check_in and not check_out:
+            elif check_in or check_out:
                 is_irregular = True
                 meal_allowance = 0.0
                 meal_count = 0
