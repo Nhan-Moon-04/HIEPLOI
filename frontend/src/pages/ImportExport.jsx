@@ -2,12 +2,23 @@ import { useState } from 'react';
 import { Upload, Button, message, Modal, Tag, Divider, Alert, DatePicker, Table } from 'antd';
 import dayjs from 'dayjs';
 import {
-  UploadOutlined, DownloadOutlined, CloudUploadOutlined,
-  DatabaseOutlined, ImportOutlined, ThunderboltOutlined,
-  ClockCircleOutlined, DeleteOutlined, EyeOutlined,
-  ExclamationCircleOutlined, CheckCircleOutlined,
+  UploadOutlined,
+  DownloadOutlined,
+  CloudUploadOutlined,
+  DatabaseOutlined,
+  ThunderboltOutlined,
+  ClockCircleOutlined,
+  DeleteOutlined,
+  EyeOutlined,
+  ExclamationCircleOutlined,
+  CheckCircleOutlined,
+  FileExcelOutlined,
+  CloseOutlined,
+  CalendarOutlined,
+  LockOutlined,
+  WarningOutlined,
 } from '@ant-design/icons';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../api/client';
 
 const { RangePicker } = DatePicker;
@@ -37,28 +48,90 @@ const TABLE_LABELS = {
   audit_logs: 'Nhật ký hệ thống',
 };
 
+const formatFileSize = (bytes) => {
+  if (!bytes && bytes !== 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+};
+
+const formatDateListOrRanges = (dates = [], ranges = []) => {
+  if (!dates.length) return '–';
+  if (dates.length <= 7) {
+    return dates.map((d) => dayjs(d).format('DD/MM')).join(', ');
+  }
+  return (ranges || [])
+    .map((r) => (r.from === r.to ? dayjs(r.from).format('DD/MM') : `${dayjs(r.from).format('DD/MM')} – ${dayjs(r.to).format('DD/MM')}`))
+    .join(', ');
+};
+
 export default function ImportExport() {
+  const queryClient = useQueryClient();
+  const [selectedFile, setSelectedFile] = useState(null);
+  const [attPreview, setAttPreview] = useState(null);
   const [importResult, setImportResult] = useState(null);
   const [restoreResult, setRestoreResult] = useState(null);
-  const [importMonth, setImportMonth] = useState(dayjs().format('YYYY-MM'));
   const [otRange, setOtRange] = useState([dayjs().startOf('month'), dayjs()]);
   const [previewData, setPreviewData] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(false);
 
-  const importAtt = useMutation({
+  // Step 1: Preview file to detect months, exact dates, duplicates, and locked months
+  const previewAttMut = useMutation({
     mutationFn: (file) => {
       const fd = new FormData();
       fd.append('file', file);
-      fd.append('month_key', importMonth);
-      return api.post('/import-export/attendance', fd, {
+      return api.post('/import-export/attendance/preview', fd, {
         headers: { 'Content-Type': 'multipart/form-data' },
         timeout: 60000,
       });
     },
-    onSuccess: (res) => { message.success(res.data.message); setImportResult(res.data); },
-    onError: (e) => message.error(e.response?.data?.detail || 'Lỗi import'),
+    onSuccess: (res) => {
+      setAttPreview(res.data);
+    },
+    onError: (e) => {
+      message.error(e.response?.data?.detail || 'Không thể đọc dữ liệu file chấm công');
+    },
   });
+
+  // Step 2: Confirm & execute import (overwriting only detected dates, keeping shifts & OT untouched)
+  const importAtt = useMutation({
+    mutationFn: ({ file, confirmOverwrite }) => {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('confirm_overwrite', confirmOverwrite ? 'true' : 'false');
+      return api.post('/import-export/attendance', fd, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 90000,
+      });
+    },
+    onSuccess: (res) => {
+      message.success(res.data.message);
+      setImportResult(res.data);
+      setAttPreview(null);
+      setSelectedFile(null);
+      queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      queryClient.invalidateQueries({ queryKey: ['attendance-range'] });
+    },
+    onError: (e) => message.error(e.response?.data?.detail || 'Lỗi import chấm công'),
+  });
+
+  const handleStartPreview = () => {
+    if (!selectedFile) {
+      message.warning('Vui lòng chọn file chấm công trước khi bấm Import');
+      return;
+    }
+    previewAttMut.mutate(selectedFile);
+  };
+
+  const handleConfirmImport = () => {
+    if (!selectedFile || !attPreview) return;
+    if (attPreview.locked_months?.length > 0) return;
+    importAtt.mutate({
+      file: selectedFile,
+      confirmOverwrite: Boolean(attPreview.has_duplicates),
+    });
+  };
 
   const restoreMut = useMutation({
     mutationFn: (file) => {
@@ -149,6 +222,8 @@ export default function ImportExport() {
     { title: 'Số bữa OT', dataIndex: 'meal_count', key: 'meal', width: 100, render: (v) => v > 0 ? <Tag color="green">{v} bữa</Tag> : '–' },
   ];
 
+  const hasLockedMonths = (attPreview?.locked_months?.length || 0) > 0;
+
   return (
     <div className="att-page">
       {/* Title bar */}
@@ -164,52 +239,100 @@ export default function ImportExport() {
       {/* Top 2-column grid */}
       <div className="ie-grid-2">
 
-        {/* ── Import chấm công ── */}
+        {/* ── Import chấm công (Tự động nhận diện nhiều tháng/ngày) ── */}
         <div className="ed-section">
           <div className="ed-section-title">
             <ClockCircleOutlined style={{ color: '#276EF1', marginRight: 7 }} />
             Import Chấm Công
           </div>
           <div className="ie-section-body">
-            <p className="ie-desc">Upload file Excel từ máy chấm công. Hệ thống sẽ tự động:</p>
+            <p className="ie-desc">
+              Upload file từ máy chấm công — không cần chọn tháng trước. Hệ thống tự động:
+            </p>
             <ul className="ie-list">
-              <li>Lọc trùng lặp (duplicate scans)</li>
-              <li>Nhóm theo ngày cho mỗi nhân viên</li>
-              <li>Tính giờ vào (first scan) và giờ ra (last scan)</li>
-              <li>Xử lý ca đêm: scan trước 6h sáng = ca hôm trước</li>
+              <li>Nhận diện đúng tất cả tháng &amp; ngày có trong file (hỗ trợ cả file xuyên nhiều tháng)</li>
+              <li>Hiển thị tháng/ngày &amp; cảnh báo ngày trùng để bạn xác nhận trước khi ghi đè</li>
+              <li>Chỉ cập nhật giờ quẹt thẻ — <b>không ảnh hưởng ca làm việc hay cấu hình tăng ca</b></li>
             </ul>
 
             <Alert
-              type="info" showIcon
-              title="Format: Mã NV | Tên | Bộ phận | Thời gian scan (.xlsx hoặc .csv)"
-              style={{ marginBottom: 14, fontSize: 11 }}
+              type="info"
+              showIcon
+              title="Định dạng: Mã NV | Tên | Bộ phận | Thời gian scan (.xlsx, .xls hoặc .csv)"
+              style={{ marginBottom: 14, fontSize: 11.5 }}
             />
 
-            <div className="ie-field">
-              <div className="ie-field-label">Chọn tháng chấm công:</div>
-              <DatePicker
-                picker="month"
-                value={dayjs(importMonth)}
-                onChange={(d) => d && setImportMonth(d.format('YYYY-MM'))}
-                format="MM/YYYY"
-                style={{ width: '100%' }}
-                size="middle"
-              />
-            </div>
-
-            <Upload
-              accept=".xlsx,.xls,.csv"
-              showUploadList={false}
-              beforeUpload={(file) => { importAtt.mutate(file); return false; }}
-            >
-              <Button
-                type="primary" icon={<UploadOutlined />}
-                loading={importAtt.isPending} size="large" block
-                style={{ background: '#276EF1', borderColor: '#276EF1', borderRadius: 8 }}
+            {/* Step 1: Select file */}
+            {!selectedFile ? (
+              <Upload.Dragger
+                accept=".xlsx,.xls,.csv"
+                showUploadList={false}
+                multiple={false}
+                beforeUpload={(file) => {
+                  setSelectedFile(file);
+                  setImportResult(null);
+                  return false;
+                }}
+                className="ie-dropzone"
               >
-                Chọn file chấm công (.xlsx, .csv)
-              </Button>
-            </Upload>
+                <p style={{ marginBottom: 6 }}>
+                  <UploadOutlined style={{ fontSize: 22, color: '#276EF1' }} />
+                </p>
+                <p className="ie-dropzone-title">Kéo thả file vào đây hoặc bấm để chọn file</p>
+                <p className="ie-dropzone-sub">Hỗ trợ .xlsx, .xls, .csv từ máy chấm công</p>
+              </Upload.Dragger>
+            ) : (
+              <div className="ie-selected-file">
+                <div className="ie-selected-file-info">
+                  <FileExcelOutlined className="ie-selected-file-icon" />
+                  <div className="ie-selected-file-meta">
+                    <div className="ie-selected-file-name" title={selectedFile.name}>
+                      {selectedFile.name}
+                    </div>
+                    <div className="ie-selected-file-size">{formatFileSize(selectedFile.size)}</div>
+                  </div>
+                </div>
+                <div className="ie-selected-file-actions">
+                  <Upload
+                    accept=".xlsx,.xls,.csv"
+                    showUploadList={false}
+                    beforeUpload={(file) => {
+                      setSelectedFile(file);
+                      setImportResult(null);
+                      return false;
+                    }}
+                  >
+                    <Button size="small">Đổi file</Button>
+                  </Upload>
+                  <Button
+                    size="small"
+                    type="text"
+                    icon={<CloseOutlined />}
+                    aria-label="Xóa file đã chọn"
+                    onClick={() => setSelectedFile(null)}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Step 2: Click Import to scan & confirm */}
+            <Button
+              type="primary"
+              icon={<UploadOutlined />}
+              loading={previewAttMut.isPending}
+              disabled={!selectedFile}
+              onClick={handleStartPreview}
+              size="large"
+              block
+              style={{
+                marginTop: 12,
+                background: selectedFile ? '#276EF1' : undefined,
+                borderColor: selectedFile ? '#276EF1' : undefined,
+                borderRadius: 8,
+              }}
+            >
+              {previewAttMut.isPending ? 'Đang kiểm tra ngày trong file…' : 'Import chấm công'}
+            </Button>
 
             {importResult && (
               <div className="ie-result ie-result--green">
@@ -218,10 +341,27 @@ export default function ImportExport() {
                 </div>
                 <div className="ie-result-rows">
                   <div>File: <b>{importResult.filename}</b></div>
-                  <div>Tổng dòng: <b>{importResult.total_raw_rows}</b></div>
-                  <div>NV xử lý: <b>{importResult.employees_processed}</b></div>
-                  <div>Ngày mới: <Tag color="green">{importResult.days_created}</Tag></div>
-                  <div>Ngày cập nhật: <Tag color="blue">{importResult.days_updated}</Tag></div>
+                  {importResult.date_from && importResult.date_to && (
+                    <div>
+                      Khoảng ngày: <b>{dayjs(importResult.date_from).format('DD/MM/YYYY')} – {dayjs(importResult.date_to).format('DD/MM/YYYY')}</b>
+                      {' '}({importResult.total_days} ngày)
+                    </div>
+                  )}
+                  {importResult.months?.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center', margin: '2px 0' }}>
+                      <span>Tháng đã nhập:</span>
+                      {importResult.months.map((m) => (
+                        <Tag key={m.month_key} color="blue" style={{ margin: 0 }}>
+                          T{dayjs(`${m.month_key}-01`).format('MM/YYYY')} ({m.days_count} ngày)
+                        </Tag>
+                      ))}
+                    </div>
+                  )}
+                  <div>Tổng dòng quẹt thẻ: <b>{importResult.total_raw_rows}</b> · NV xử lý: <b>{importResult.employees_processed}</b></div>
+                  <div style={{ display: 'flex', gap: 8, marginTop: 2 }}>
+                    <span>Mới thêm: <Tag color="green" style={{ margin: 0 }}>{importResult.days_created}</Tag></span>
+                    <span>Ghi đè: <Tag color="orange" style={{ margin: 0 }}>{importResult.days_updated}</Tag></span>
+                  </div>
                   {importResult.skipped_employees?.length > 0 && (
                     <div style={{ color: '#d97706', marginTop: 4 }}>
                       NV không nhận diện: {importResult.skipped_employees.join(', ')}
@@ -385,6 +525,151 @@ export default function ImportExport() {
           )}
         </div>
       </div>
+
+      {/* ── MODAL XÁC NHẬN IMPORT CHẤM CÔNG ── */}
+      <Modal
+        open={!!attPreview}
+        onCancel={() => !importAtt.isPending && setAttPreview(null)}
+        title={
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <CalendarOutlined style={{ color: '#276EF1' }} />
+            <span>Xác nhận dữ liệu Import chấm công</span>
+          </div>
+        }
+        width={620}
+        centered
+        maskClosable={!importAtt.isPending}
+        footer={[
+          <Button key="cancel" disabled={importAtt.isPending} onClick={() => setAttPreview(null)}>
+            Hủy
+          </Button>,
+          <Button
+            key="confirm"
+            type="primary"
+            loading={importAtt.isPending}
+            disabled={hasLockedMonths}
+            onClick={handleConfirmImport}
+            style={
+              !hasLockedMonths
+                ? {
+                    background: attPreview?.has_duplicates ? '#d97706' : '#276EF1',
+                    borderColor: attPreview?.has_duplicates ? '#d97706' : '#276EF1',
+                  }
+                : undefined
+            }
+          >
+            {attPreview?.has_duplicates ? 'Đồng ý ghi đè & Import' : 'Đồng ý Import'}
+          </Button>,
+        ]}
+      >
+        {attPreview && (
+          <div className="ie-confirm-body">
+            {/* Overview bar */}
+            <div className="ie-confirm-meta">
+              <div>
+                <div className="ie-confirm-file">{attPreview.filename}</div>
+                <div className="ie-confirm-sub">
+                  Từ <b>{dayjs(attPreview.date_from).format('DD/MM/YYYY')}</b> đến{' '}
+                  <b>{dayjs(attPreview.date_to).format('DD/MM/YYYY')}</b> ·{' '}
+                  <b>{attPreview.total_days} ngày</b> ·{' '}
+                  <b>{attPreview.employees_count} nhân viên</b> ·{' '}
+                  <b>{attPreview.total_raw_rows.toLocaleString()} dòng quẹt</b>
+                </div>
+              </div>
+            </div>
+
+            {/* Detected months & exact dates */}
+            <div className="ie-confirm-section-label">
+              Tháng &amp; ngày phát hiện trong file ({attPreview.months?.length || 0} tháng)
+            </div>
+            <div className="ie-confirm-months">
+              {(attPreview.months || []).map((m) => (
+                <div
+                  key={m.month_key}
+                  className={`ie-month-card ${
+                    m.is_locked
+                      ? 'ie-month-card--locked'
+                      : m.existing_days_count > 0
+                        ? 'ie-month-card--dup'
+                        : ''
+                  }`}
+                >
+                  <div className="ie-month-card-top">
+                    <div className="ie-month-card-title">
+                      Tháng {dayjs(`${m.month_key}-01`).format('MM/YYYY')}
+                      <span className="ie-month-card-days">({m.days_count} ngày)</span>
+                    </div>
+                    {m.is_locked ? (
+                      <Tag color="red" icon={<LockOutlined />} style={{ margin: 0 }}>
+                        Đã chốt sổ
+                      </Tag>
+                    ) : m.existing_days_count > 0 ? (
+                      <Tag color="orange" icon={<WarningOutlined />} style={{ margin: 0 }}>
+                        Trùng {m.existing_days_count} ngày · Sẽ ghi đè
+                      </Tag>
+                    ) : (
+                      <Tag color="green" style={{ margin: 0 }}>
+                        Dữ liệu mới
+                      </Tag>
+                    )}
+                  </div>
+
+                  <div className="ie-month-card-dates">
+                    Ngày trong file: <b>{formatDateListOrRanges(m.dates, m.date_ranges)}</b>
+                  </div>
+
+                  {m.existing_days_count > 0 && (
+                    <div className="ie-month-card-dup-note">
+                      Trùng dữ liệu ({m.existing_records_count} bản ghi):{' '}
+                      <b>{formatDateListOrRanges(m.existing_dates, m.existing_date_ranges)}</b>
+                      {m.new_days_count > 0 && (
+                        <span> · Thêm mới {m.new_days_count} ngày chưa có</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            {attPreview.new_employees?.length > 0 && (
+              <div className="ie-confirm-new-emps">
+                Phát hiện <b>{attPreview.new_employees.length} nhân viên mới</b> chưa có trong hệ thống:{' '}
+                {attPreview.new_employees
+                  .slice(0, 6)
+                  .map((e) => `#${e.employee_code}${e.full_name ? ` (${e.full_name})` : ''}`)
+                  .join(', ')}
+                {attPreview.new_employees.length > 6 ? ` và ${attPreview.new_employees.length - 6} người khác…` : ''}
+              </div>
+            )}
+
+            {/* Status alert: locked / duplicate / safe */}
+            {hasLockedMonths ? (
+              <Alert
+                type="error"
+                showIcon
+                title={`Không thể import vì tháng ${attPreview.locked_months
+                  .map((mk) => dayjs(`${mk}-01`).format('MM/YYYY'))
+                  .join(', ')} đã bị chốt sổ`}
+                description="Vui lòng mở khóa tháng tương ứng trong mục Lương trước khi import lại."
+              />
+            ) : attPreview.has_duplicates ? (
+              <Alert
+                type="warning"
+                showIcon
+                title={`Trùng dữ liệu chấm công ở ${attPreview.duplicate_dates.length} ngày (${attPreview.duplicate_records_count} bản ghi)`}
+                description="Khi bấm “Đồng ý ghi đè & Import”, hệ thống sẽ ghi đè dữ liệu quẹt thẻ của các ngày trùng và thêm mới các ngày chưa có. Ca làm việc (phân ca) và cấu hình tăng ca sẽ được giữ nguyên, không bị ảnh hưởng."
+              />
+            ) : (
+              <Alert
+                type="info"
+                showIcon
+                title="Dữ liệu hợp lệ — không có ngày trùng lặp"
+                description="Hệ thống sẽ thêm dữ liệu quẹt thẻ vào đúng các tháng & ngày nêu trên. Ca làm việc và cấu hình tăng ca không bị ảnh hưởng."
+              />
+            )}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

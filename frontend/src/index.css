@@ -1183,6 +1183,12 @@ body.dark {
   border-color: #276EF1 !important;
 }
 
+.dark .emp-filterbar .ant-input-affix-wrapper,
+.dark .emp-filterbar .ant-picker {
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  background: #1a1f2e !important;
+}
+
 /* Table */
 .emp-table-card {
   background: #fff;
@@ -1736,6 +1742,7 @@ body.dark {
 .ma-th--s1 { position: sticky; left: 52px; z-index: 4; width: 164px; text-align: left; padding-left: 10px; border-right: 1px solid #e8ecf1; }
 
 .ma-th--day { min-width: 38px; width: 38px; }
+.ma-th--day-wide { min-width: 46px; width: 46px; }
 .ma-th--sun { background: #fffbeb !important; color: #d97706 !important; }
 .ma-th--hol { background: #faf5ff !important; color: #7c3aed !important; }
 .dark .ma-th--sun { background: rgba(245,158,11,0.08) !important; color: #fbbf24 !important; }
@@ -2428,7 +2435,7 @@ td:hover .ot-dot {
 .dark .att-kpi-card { background: #1a1f2e; border-color: rgba(255,255,255,0.06); }
 .att-kpi-icon { font-size: 22px; opacity: 0.85; }
 .att-kpi-label { font-size: 10px; font-weight: 700; color: #6b7280; letter-spacing: 0.3px; text-transform: uppercase; }
-.att-kpi-value { font-size: 26px; font-weight: 900; line-height: 1.1; }
+.att-kpi-value { font-size: 26px; font-weight: 900; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .att-kpi--blue  .att-kpi-icon,  .att-kpi--blue  .att-kpi-value  { color: #276EF1; }
 .att-kpi--green .att-kpi-icon,  .att-kpi--green .att-kpi-value  { color: #10b981; }
 .att-kpi--red   .att-kpi-icon,  .att-kpi--red   .att-kpi-value  { color: #ef4444; }
@@ -2451,6 +2458,7 @@ td:hover .ot-dot {
   display: inline-flex; align-items: center; justify-content: center;
   min-width: 34px; height: 22px; border-radius: 5px;
   font-size: 10px; font-weight: 700; letter-spacing: -0.2px;
+  font-variant-numeric: tabular-nums;
   padding: 0 3px; cursor: default;
 }
 .att-cell--sm { min-width: 20px; height: 20px; font-size: 9px; }
@@ -2564,6 +2572,97 @@ td:hover .ot-dot {
 .ie-preview-header {
   display: flex; align-items: center; justify-content: space-between;
   margin-bottom: 12px; font-size: 13px;
+}
+
+/* Auto-detect attendance import dropzone & confirmation modal */
+.ie-dropzone.ant-upload-wrapper .ant-upload-drag {
+  border-radius: 10px !important;
+  border: 1.5px dashed #cbd5e1 !important;
+  background: #f8fafc !important;
+  padding: 14px 12px !important;
+}
+.ie-dropzone.ant-upload-wrapper .ant-upload-drag:hover {
+  border-color: #276EF1 !important;
+  background: #eff6ff !important;
+}
+.dark .ie-dropzone.ant-upload-wrapper .ant-upload-drag {
+  background: #131826 !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+}
+.dark .ie-dropzone.ant-upload-wrapper .ant-upload-drag:hover {
+  border-color: #60a5fa !important;
+  background: rgba(39, 110, 241, 0.08) !important;
+}
+.ie-dropzone-title { font-size: 13px; font-weight: 600; color: #1e293b; margin: 0 0 2px; }
+.ie-dropzone-sub { font-size: 11.5px; color: #64748b; margin: 0; }
+.dark .ie-dropzone-title { color: #e2e8f0; }
+.dark .ie-dropzone-sub { color: #94a3b8; }
+
+.ie-selected-file {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 12px; border-radius: 9px;
+  background: #f0f7ff; border: 1px solid #bfdbfe;
+}
+.dark .ie-selected-file {
+  background: rgba(39, 110, 241, 0.12); border-color: rgba(96, 165, 250, 0.3);
+}
+.ie-selected-file-info { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+.ie-selected-file-icon { font-size: 20px; color: #16a34a; flex-shrink: 0; }
+.ie-selected-file-meta { min-width: 0; }
+.ie-selected-file-name {
+  font-size: 13px; font-weight: 600; color: #0f172a;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.dark .ie-selected-file-name { color: #f1f5f9; }
+.ie-selected-file-size { font-size: 11px; color: #64748b; }
+.dark .ie-selected-file-size { color: #94a3b8; }
+.ie-selected-file-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+
+.ie-confirm-body { display: flex; flex-direction: column; gap: 12px; margin-top: 6px; }
+.ie-confirm-meta {
+  padding: 10px 14px; border-radius: 8px;
+  background: #f8fafc; border: 1px solid #e2e8f0;
+}
+.dark .ie-confirm-meta { background: #131826; border-color: rgba(255, 255, 255, 0.08); }
+.ie-confirm-file { font-size: 13.5px; font-weight: 700; color: #0f172a; margin-bottom: 3px; word-break: break-all; }
+.dark .ie-confirm-file { color: #f8fafc; }
+.ie-confirm-sub { font-size: 12px; color: #475569; font-variant-numeric: tabular-nums; }
+.dark .ie-confirm-sub { color: #94a3b8; }
+.ie-confirm-sub b { color: #0f172a; }
+.dark .ie-confirm-sub b { color: #e2e8f0; }
+
+.ie-confirm-section-label {
+  font-size: 11.5px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.4px; color: #64748b;
+}
+.dark .ie-confirm-section-label { color: #94a3b8; }
+
+.ie-confirm-months { display: flex; flex-direction: column; gap: 8px; max-height: 260px; overflow-y: auto; }
+.ie-month-card {
+  padding: 10px 12px; border-radius: 8px;
+  background: #ffffff; border: 1px solid #e2e8f0;
+  display: flex; flex-direction: column; gap: 4px;
+}
+.dark .ie-month-card { background: #1a202e; border-color: rgba(255, 255, 255, 0.08); }
+.ie-month-card--dup { border-color: #fcd34d; background: #fffbeb; }
+.dark .ie-month-card--dup { border-color: rgba(251, 191, 36, 0.35); background: rgba(245, 158, 11, 0.08); }
+.ie-month-card--locked { border-color: #fca5a5; background: #fef2f2; }
+.dark .ie-month-card--locked { border-color: rgba(248, 113, 113, 0.35); background: rgba(239, 68, 68, 0.08); }
+.ie-month-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.ie-month-card-title { font-size: 13.5px; font-weight: 700; color: #0f172a; }
+.dark .ie-month-card-title { color: #f8fafc; }
+.ie-month-card-days { font-weight: 500; color: #64748b; margin-left: 5px; font-size: 12px; }
+.ie-month-card-dates { font-size: 12px; color: #334155; font-variant-numeric: tabular-nums; }
+.dark .ie-month-card-dates { color: #cbd5e1; }
+.ie-month-card-dup-note { font-size: 11.5px; color: #b45309; font-variant-numeric: tabular-nums; }
+.dark .ie-month-card-dup-note { color: #fbbf24; }
+
+.ie-confirm-new-emps {
+  font-size: 12px; color: #334155; background: #f8fafc;
+  border: 1px solid #e2e8f0; border-radius: 7px; padding: 8px 11px;
+}
+.dark .ie-confirm-new-emps {
+  color: #cbd5e1; background: #131826; border-color: rgba(255, 255, 255, 0.08);
 }
 
 .ie-empty-state {

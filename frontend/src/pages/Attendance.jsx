@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { DatePicker, Select, Spin, Tooltip, Button } from 'antd';
+import { useState, useMemo } from 'react';
+import { DatePicker, Select, Input, Spin, Tooltip, Button } from 'antd';
 import {
   ClockCircleOutlined,
   DownloadOutlined,
@@ -10,6 +10,8 @@ import {
   WarningOutlined,
   UserOutlined,
   HistoryOutlined,
+  SearchOutlined,
+  CloseOutlined,
 } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import dayjs from 'dayjs';
@@ -19,6 +21,18 @@ import ForgotScanModal from '../components/Attendance/ForgotScanModal';
 import FixedScansModal from '../components/Attendance/FixedScansModal';
 import useAuthStore from '../stores/authStore';
 import useMonthStore from '../stores/monthStore';
+
+const { RangePicker } = DatePicker;
+
+const DOW_VN = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+
+const normalizeSearchText = (str) =>
+  String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase();
 
 const STATUS_MAP = {
   full:        { label: 'Đủ giờ',   icon: '✓' },
@@ -35,17 +49,27 @@ export default function Attendance() {
   const { user } = useAuthStore();
   const isWorker = user?.role === 'worker';
   const { monthKey, setMonthKey } = useMonthStore();
+  const [dateRange, setDateRange] = useState(null);
   const [dept, setDept] = useState(null);
+  const [searchTerm, setSearchTerm] = useState('');
   const [selectedRow, setSelectedRow] = useState(null);
   const [forgotModalVisible, setForgotModalVisible] = useState(false);
   const [fixedModalVisible, setFixedModalVisible] = useState(false);
   const [exporting, setExporting] = useState(false);
 
+  const startDateStr = dateRange?.[0]?.format('YYYY-MM-DD');
+  const endDateStr = dateRange?.[1]?.format('YYYY-MM-DD');
+
   const { data: att, isLoading, refetch } = useQuery({
-    queryKey: ['attendance', monthKey, dept],
+    queryKey: ['attendance', monthKey, dept, startDateStr || null, endDateStr || null],
     queryFn: () =>
       api.get('/attendance', {
-        params: { month_key: monthKey, department: dept || undefined },
+        params: {
+          month_key: monthKey,
+          department: dept || undefined,
+          start_date: startDateStr,
+          end_date: endDateStr,
+        },
       }).then((r) => r.data),
   });
 
@@ -56,23 +80,113 @@ export default function Attendance() {
   });
 
   const s = att || { rows: [], days_in_month: 30 };
-  const days = Array.from({ length: s.days_in_month }, (_, i) => i + 1);
 
-  const totalPresent = s.rows?.reduce((sum, r) => sum + (r.summary?.total_present || 0), 0) || 0;
-  const totalAbsent  = s.rows?.reduce((sum, r) => sum + (r.summary?.total_absent || 0), 0) || 0;
-  const totalEarly   = s.rows?.reduce((sum, r) => sum + (r.summary?.total_early_leave || 0), 0) || 0;
+  const activeStart = dateRange?.[0] || dayjs(`${monthKey}-01`);
+  const activeEnd = dateRange?.[1] || dayjs(`${monthKey}-01`).endOf('month');
+  const activeStartStr = activeStart.format('YYYY-MM-DD');
+  const activeEndStr = activeEnd.format('YYYY-MM-DD');
+  const isCrossMonth = activeStart.format('YYYY-MM') !== activeEnd.format('YYYY-MM');
+
+  const days = useMemo(() => {
+    const start = dayjs(activeStartStr);
+    const end = dayjs(activeEndStr);
+    const total = end.diff(start, 'day') + 1;
+    if (total <= 0) return [];
+    return Array.from({ length: total }, (_, i) => {
+      const d = start.add(i, 'day');
+      return {
+        dateStr: d.format('YYYY-MM-DD'),
+        label: isCrossMonth ? d.format('DD/MM') : String(d.date()),
+        fallbackDow: DOW_VN[(d.day() + 6) % 7],
+      };
+    });
+  }, [activeStartStr, activeEndStr, isCrossMonth]);
+
+  const rangePresets = useMemo(() => {
+    const monthStart = dayjs(`${monthKey}-01`);
+    const monthEnd = monthStart.endOf('month');
+    const prevMonth = dayjs().subtract(1, 'month');
+    return [
+      { label: 'Đợt 1 (1–15)', value: [monthStart, monthStart.add(14, 'day')] },
+      { label: 'Đợt 2 (16–cuối)', value: [monthStart.add(15, 'day'), monthEnd] },
+      { label: 'Cả tháng', value: [monthStart, monthEnd] },
+      { label: '7 ngày gần nhất', value: [dayjs().subtract(6, 'day'), dayjs()] },
+      { label: 'Tháng trước', value: [prevMonth.startOf('month'), prevMonth.endOf('month')] },
+    ];
+  }, [monthKey]);
+
+  const filteredRows = useMemo(() => {
+    const rows = s.rows || [];
+    const tokens = normalizeSearchText(searchTerm).trim().split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return rows;
+    return rows.filter((row) => {
+      const haystack = normalizeSearchText(
+        `${row.employee_code || ''} ${row.full_name || ''} ${row.default_shift_code || ''} ${row.department || ''}`
+      );
+      return tokens.every((token) => haystack.includes(token));
+    });
+  }, [s.rows, searchTerm]);
+
+  const firstRowDayMap = useMemo(() => {
+    const map = new Map();
+    for (const cell of (s.rows?.[0]?.days || [])) {
+      map.set(cell.work_date, cell);
+    }
+    return map;
+  }, [s.rows]);
+
+  const rowCellMaps = useMemo(() => {
+    const map = new Map();
+    for (const row of filteredRows) {
+      const cellMap = new Map();
+      for (const cell of (row.days || [])) {
+        cellMap.set(cell.work_date, cell);
+      }
+      map.set(row.employee_id, cellMap);
+    }
+    return map;
+  }, [filteredRows]);
+
+  const { totalPresent, totalAbsent, totalEarly } = useMemo(() => {
+    let present = 0;
+    let absent = 0;
+    let early = 0;
+    for (const r of filteredRows) {
+      present += r.summary?.total_present || 0;
+      absent += r.summary?.total_absent || 0;
+      early += r.summary?.total_early_leave || 0;
+    }
+    return { totalPresent: present, totalAbsent: absent, totalEarly: early };
+  }, [filteredRows]);
+
+  const totalRows = s.rows?.length || 0;
+  const isSearchActive = searchTerm.trim().length > 0;
+  const hasActiveFilters = Boolean(dateRange || dept || isSearchActive);
+
+  const periodLabel = dateRange?.[0] && dateRange?.[1]
+    ? dateRange[0].year() === dateRange[1].year()
+      ? `${dateRange[0].format('DD/MM')} – ${dateRange[1].format('DD/MM/YYYY')}`
+      : `${dateRange[0].format('DD/MM/YYYY')} – ${dateRange[1].format('DD/MM/YYYY')}`
+    : `Tháng ${dayjs(`${monthKey}-01`).format('MM/YYYY')}`;
 
   const handleExportExcel = async () => {
     setExporting(true);
     try {
       const response = await api.get('/attendance/export', {
-        params: { month_key: monthKey, department: dept || undefined },
+        params: {
+          month_key: monthKey,
+          department: dept || undefined,
+          start_date: startDateStr,
+          end_date: endDateStr,
+          search: searchTerm.trim() || undefined,
+        },
         responseType: 'blob',
       });
       const url = window.URL.createObjectURL(new Blob([response.data]));
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', `cham_cong_${monthKey}${dept ? `_${dept}` : ''}.xlsx`);
+      const periodSlug = startDateStr && endDateStr ? `${startDateStr}_${endDateStr}` : monthKey;
+      link.setAttribute('download', `cham_cong_${periodSlug}${dept ? `_${dept}` : ''}.xlsx`);
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -132,12 +246,13 @@ export default function Attendance() {
           <h2 className="emp-title">Bảng chấm công</h2>
           <div className="emp-stats">
             <div className="emp-stat-chip">
-              <CalendarOutlined style={{ fontSize: 10 }} />
-              Tháng {dayjs(monthKey).format('MM/YYYY')}
+              <CalendarOutlined style={{ fontSize: 10 }} aria-hidden="true" />
+              {periodLabel}
             </div>
             <div className="emp-stat-chip">
-              <UserOutlined style={{ fontSize: 10 }} />
-              <strong>{s.rows?.length || 0}</strong> nhân viên
+              <UserOutlined style={{ fontSize: 10 }} aria-hidden="true" />
+              <strong>{filteredRows.length}</strong>
+              {isSearchActive && filteredRows.length !== totalRows ? ` / ${totalRows}` : ''} nhân viên
             </div>
             <div className="emp-stat-chip">
               <span className="emp-stat-dot emp-stat-dot--green" />
@@ -184,51 +299,107 @@ export default function Attendance() {
       <div className="emp-filterbar">
         <DatePicker
           picker="month"
-          value={dayjs(monthKey)}
-          onChange={(d) => d && setMonthKey(d.format('YYYY-MM'))}
+          allowClear={false}
+          aria-label="Chọn tháng chấm công"
+          value={dayjs(`${monthKey}-01`)}
+          onChange={(d) => {
+            if (d) {
+              setMonthKey(d.format('YYYY-MM'));
+              setDateRange(null);
+            }
+          }}
           format="[Tháng] MM/YYYY"
-          style={{ width: 160 }}
+          style={{ width: 155 }}
+          size="middle"
+        />
+        <RangePicker
+          aria-label="Chọn khoảng ngày chấm công"
+          value={dateRange}
+          presets={rangePresets}
+          onChange={(dates) => {
+            if (dates?.[0] && dates?.[1]) {
+              setDateRange(dates);
+              setMonthKey(dates[0].format('YYYY-MM'));
+            } else {
+              setDateRange(null);
+            }
+          }}
+          format="DD/MM/YYYY"
+          placeholder={['Từ ngày', 'Đến ngày']}
+          allowClear
+          style={{ width: 240 }}
           size="middle"
         />
         {!isWorker && (
-          <Select
-            placeholder="Bộ phận"
-            allowClear
-            style={{ width: 160 }}
-            value={dept}
-            onChange={setDept}
-            options={departments.map((d) => ({ value: d, label: d }))}
-            suffixIcon={<TeamOutlined style={{ color: '#9ca3af' }} />}
+          <>
+            <Select
+              placeholder="Bộ phận"
+              aria-label="Lọc theo bộ phận"
+              allowClear
+              style={{ width: 160 }}
+              value={dept}
+              onChange={setDept}
+              options={departments.map((d) => ({ value: d, label: d }))}
+              suffixIcon={<TeamOutlined style={{ color: '#9ca3af' }} aria-hidden="true" />}
+              size="middle"
+            />
+            <Input
+              placeholder="Tìm mã NV, họ tên, ca…"
+              aria-label="Tìm kiếm nhân viên theo mã, họ tên, ca hoặc bộ phận"
+              allowClear
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              prefix={<SearchOutlined style={{ color: '#9ca3af' }} aria-hidden="true" />}
+              style={{ width: 230 }}
+              size="middle"
+            />
+          </>
+        )}
+        {hasActiveFilters && (
+          <Button
             size="middle"
-          />
+            icon={<CloseOutlined />}
+            onClick={() => {
+              setDateRange(null);
+              setDept(null);
+              setSearchTerm('');
+            }}
+          >
+            Xóa lọc
+          </Button>
         )}
       </div>
 
       {/* KPI row */}
       <div className="att-kpi-row">
         <div className="att-kpi-card att-kpi--blue">
-          <ClockCircleOutlined className="att-kpi-icon" />
+          <ClockCircleOutlined className="att-kpi-icon" aria-hidden="true" />
           <div>
             <div className="att-kpi-label">NHÂN VIÊN</div>
-            <div className="att-kpi-value">{s.rows?.length || 0}</div>
+            <div className="att-kpi-value">
+              {filteredRows.length}
+              {isSearchActive && filteredRows.length !== totalRows && (
+                <span className="att-kpi-sub"> / {totalRows}</span>
+              )}
+            </div>
           </div>
         </div>
         <div className="att-kpi-card att-kpi--green">
-          <CheckCircleOutlined className="att-kpi-icon" />
+          <CheckCircleOutlined className="att-kpi-icon" aria-hidden="true" />
           <div>
             <div className="att-kpi-label">TỔNG NGÀY CÔNG</div>
             <div className="att-kpi-value">{totalPresent}</div>
           </div>
         </div>
         <div className="att-kpi-card att-kpi--red">
-          <CloseCircleOutlined className="att-kpi-icon" />
+          <CloseCircleOutlined className="att-kpi-icon" aria-hidden="true" />
           <div>
             <div className="att-kpi-label">TỔNG NGÀY VẮNG</div>
             <div className="att-kpi-value">{totalAbsent}</div>
           </div>
         </div>
         <div className="att-kpi-card att-kpi--orange">
-          <WarningOutlined className="att-kpi-icon" />
+          <WarningOutlined className="att-kpi-icon" aria-hidden="true" />
           <div>
             <div className="att-kpi-label">VỀ SỚM / THIẾU GIỜ</div>
             <div className="att-kpi-value">{totalEarly}</div>
@@ -249,14 +420,14 @@ export default function Attendance() {
                   <th className="ma-th ma-th--s1">Họ tên</th>
                   <th className="ma-th ma-th--s2">Ca</th>
                   {days.map((d) => {
-                    const cell = s.rows?.[0]?.days?.find((c) => c.day === d);
-                    const dow = cell?.dow || '';
+                    const cell = firstRowDayMap.get(d.dateStr);
+                    const dow = cell?.dow || d.fallbackDow;
                     return (
                       <th
-                        key={d}
-                        className={`ma-th ma-th--day${cell?.is_holiday ? ' ma-th--hol' : dow === 'CN' ? ' ma-th--sun' : ''}`}
+                        key={d.dateStr}
+                        className={`ma-th ma-th--day${isCrossMonth ? ' ma-th--day-wide' : ''}${cell?.is_holiday ? ' ma-th--hol' : dow === 'CN' ? ' ma-th--sun' : ''}`}
                       >
-                        <div className="ma-th-num">{d}</div>
+                        <div className="ma-th-num">{d.label}</div>
                         <div className="ma-th-dow">{dow}</div>
                       </th>
                     );
@@ -268,39 +439,46 @@ export default function Attendance() {
                 </tr>
               </thead>
               <tbody>
-                {s.rows?.map((row, idx) => (
-                  <tr key={row.employee_id} className={idx % 2 === 1 ? 'ma-row--alt' : ''}>
-                    <td className="ma-td ma-td--s0 ma-td--code">{row.employee_code}</td>
-                    <td className="ma-td ma-td--s1">
-                      <div
-                        className="ma-name-cell"
-                        onClick={() => setSelectedRow(row)}
-                        style={{ cursor: 'pointer' }}
-                      >
-                        <div className="ma-avatar">{(row.full_name || '?')[0].toUpperCase()}</div>
-                        <span className="ma-name-text">{row.full_name}</span>
-                      </div>
-                    </td>
-                    <td className="ma-td ma-td--s2">
-                      <span className="att-shift-badge">{row.default_shift_code || '–'}</span>
-                    </td>
-                    {days.map((d) => {
-                      const cell = row.days?.find((c) => c.day === d);
-                      return (
-                        <td key={d} className="ma-td ma-td--cell">
-                          {cell ? renderCell(cell) : <span className="ma-cell-dot">·</span>}
-                        </td>
-                      );
-                    })}
-                    <td className="ma-td ma-td--sum att-td--green">{row.summary?.total_present || 0}</td>
-                    <td className="ma-td ma-td--sum att-td--red">{row.summary?.total_absent || 0}</td>
-                    <td className="ma-td ma-td--sum att-td--orange">{row.summary?.total_forgot_scan || 0}</td>
-                    <td className="ma-td ma-td--sum att-td--amber">{row.summary?.total_early_leave || 0}</td>
-                  </tr>
-                ))}
-                {!s.rows?.length && (
+                {filteredRows.map((row, idx) => {
+                  const cellMap = rowCellMaps.get(row.employee_id);
+                  return (
+                    <tr key={row.employee_id} className={idx % 2 === 1 ? 'ma-row--alt' : ''}>
+                      <td className="ma-td ma-td--s0 ma-td--code">{row.employee_code}</td>
+                      <td className="ma-td ma-td--s1">
+                        <div
+                          className="ma-name-cell"
+                          onClick={() => setSelectedRow(row)}
+                          style={{ cursor: 'pointer' }}
+                        >
+                          <div className="ma-avatar">{(row.full_name || '?')[0].toUpperCase()}</div>
+                          <span className="ma-name-text">{row.full_name}</span>
+                        </div>
+                      </td>
+                      <td className="ma-td ma-td--s2">
+                        <span className="att-shift-badge">{row.default_shift_code || '–'}</span>
+                      </td>
+                      {days.map((d) => {
+                        const cell = cellMap?.get(d.dateStr);
+                        return (
+                          <td key={d.dateStr} className="ma-td ma-td--cell">
+                            {cell ? renderCell(cell) : <span className="ma-cell-dot">·</span>}
+                          </td>
+                        );
+                      })}
+                      <td className="ma-td ma-td--sum att-td--green">{row.summary?.total_present || 0}</td>
+                      <td className="ma-td ma-td--sum att-td--red">{row.summary?.total_absent || 0}</td>
+                      <td className="ma-td ma-td--sum att-td--orange">{row.summary?.total_forgot_scan || 0}</td>
+                      <td className="ma-td ma-td--sum att-td--amber">{row.summary?.total_early_leave || 0}</td>
+                    </tr>
+                  );
+                })}
+                {filteredRows.length === 0 && (
                   <tr>
-                    <td colSpan={3 + days.length + 4} className="ma-empty">Không có dữ liệu</td>
+                    <td colSpan={3 + days.length + 4} className="ma-empty">
+                      {isSearchActive && totalRows > 0
+                        ? `Không tìm thấy nhân viên phù hợp với “${searchTerm.trim()}”`
+                        : 'Không có dữ liệu'}
+                    </td>
                   </tr>
                 )}
               </tbody>

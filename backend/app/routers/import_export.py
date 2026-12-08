@@ -1,5 +1,5 @@
 from collections import defaultdict
-from typing import Optional
+from typing import Optional, List, Tuple
 from datetime import datetime, date, time, timedelta
 from decimal import Decimal
 import calendar
@@ -9,12 +9,13 @@ from io import BytesIO
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Query, Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, or_, text, delete
+from sqlalchemy import select, and_, or_, text, delete, func, cast, Date
 from app.database import get_db
 from app.models.attendance import AttendanceLog, AttendanceDaily
 from app.models.employee import Employee
 from app.models.shift import ShiftTemplate
 from app.models.schedule import WorkSchedule
+from app.models.salary import MonthlyWorkdayConfig
 from app.models.user import AppUser, UserRole
 from app.middleware.auth import require_roles
 from app.utils.audit_helper import log_audit
@@ -25,359 +26,572 @@ router = APIRouter(prefix="/import-export", tags=["Import/Export"])
 
 NIGHT_SHIFT_CUTOFF = time(6, 0)  # Gio truoc 6h sang tinh la ca dem hom truoc
 
+DATETIME_FORMATS = (
+    "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%d %H:%M",
+    "%d/%m/%Y %H:%M:%S",
+    "%d/%m/%Y %H:%M",
+    "%Y/%m/%d %H:%M:%S",
+    "%Y/%m/%d %H:%M",
+)
+
+
+def _normalize_emp_code(raw) -> str:
+    if raw is None:
+        return ""
+    if isinstance(raw, (int, float)):
+        return str(int(raw)).strip()
+    s = str(raw).strip().lstrip("'").strip()
+    if "." in s:
+        head, tail = s.split(".", 1)
+        if head.isdigit() and tail.isdigit() and int(tail) == 0:
+            s = head
+    return s
+
+
+def _parse_scan_datetime(raw) -> Optional[datetime]:
+    if raw is None:
+        return None
+    if isinstance(raw, datetime):
+        return raw.replace(tzinfo=None)
+    if isinstance(raw, str):
+        s = raw.strip()
+        if not s:
+            return None
+        for fmt in DATETIME_FORMATS:
+            try:
+                return datetime.strptime(s, fmt)
+            except ValueError:
+                continue
+        try:
+            return datetime.fromisoformat(s).replace(tzinfo=None)
+        except ValueError:
+            return None
+    return None
+
+
+def _parse_attendance_file(content: bytes, filename: str) -> List[Tuple[str, str, Optional[str], datetime]]:
+    """Đọc file chấm công (.xlsx, .xls, .csv) -> danh sách (emp_code, emp_name, dept, scan_dt)."""
+    lower_name = (filename or "").lower()
+    raw_rows = []
+
+    if lower_name.endswith(".xlsx") or lower_name.endswith(".xls"):
+        parsed_excel = False
+        if lower_name.endswith(".xlsx"):
+            import openpyxl
+            try:
+                wb = openpyxl.load_workbook(BytesIO(content), data_only=True)
+                ws = wb[wb.sheetnames[0]]
+                for r in range(2, ws.max_row + 1):
+                    c1 = ws.cell(r, 1).value
+                    c2 = ws.cell(r, 2).value
+                    c3 = ws.cell(r, 3).value
+                    c4 = ws.cell(r, 4).value
+                    if c1 is not None:
+                        raw_rows.append((c1, c2, c3, c4))
+                parsed_excel = True
+            except Exception as exc:
+                raise HTTPException(400, f"Không thể đọc file Excel (.xlsx): {exc}")
+        else:
+            # .xls: thử openpyxl trước (nhiều máy xuất .xls thực chất là xlsx), fallback xlrd
+            try:
+                import openpyxl
+                wb = openpyxl.load_workbook(BytesIO(content), data_only=True)
+                ws = wb[wb.sheetnames[0]]
+                for r in range(2, ws.max_row + 1):
+                    c1 = ws.cell(r, 1).value
+                    c2 = ws.cell(r, 2).value
+                    c3 = ws.cell(r, 3).value
+                    c4 = ws.cell(r, 4).value
+                    if c1 is not None:
+                        raw_rows.append((c1, c2, c3, c4))
+                parsed_excel = True
+            except Exception:
+                try:
+                    import xlrd
+                    wb = xlrd.open_workbook(file_contents=content)
+                    ws = wb.sheet_by_index(0)
+                    for r in range(1, ws.nrows):
+                        c1 = ws.cell_value(r, 0) if ws.ncols > 0 else None
+                        c2 = ws.cell_value(r, 1) if ws.ncols > 1 else None
+                        c3 = ws.cell_value(r, 2) if ws.ncols > 2 else None
+                        c4_val = ws.cell_value(r, 3) if ws.ncols > 3 else None
+                        if ws.ncols > 3 and ws.cell_type(r, 3) == xlrd.XL_CELL_DATE:
+                            c4_val = xlrd.xldate_as_datetime(c4_val, wb.datemode)
+                        if c1 is not None and str(c1).strip() != "":
+                            raw_rows.append((c1, c2, c3, c4_val))
+                    parsed_excel = True
+                except Exception as exc:
+                    raise HTTPException(400, f"Không thể đọc file Excel (.xls): {exc}")
+        if not parsed_excel:
+            raise HTTPException(400, "Không thể đọc nội dung file Excel")
+    elif lower_name.endswith(".csv"):
+        import csv
+        import io
+        text_content = ""
+        for encoding in ("utf-8-sig", "utf-8", "utf-16", "latin1", "cp1252"):
+            try:
+                text_content = content.decode(encoding)
+                break
+            except UnicodeDecodeError:
+                continue
+
+        if not text_content:
+            raise HTTPException(400, "Không thể đọc file CSV (sai bảng mã ký tự)")
+
+        dialect = None
+        try:
+            dialect = csv.Sniffer().sniff(text_content[:4096], delimiters=",;\t")
+        except Exception:
+            pass
+
+        reader = csv.reader(io.StringIO(text_content), dialect=dialect or "excel")
+        rows = list(reader)
+        start_idx = 0
+        if rows and len(rows[0]) > 0:
+            first_cell = str(rows[0][0]).strip().lstrip("'").strip()
+            if not first_cell.isdigit():
+                start_idx = 1
+
+        for r in rows[start_idx:]:
+            if not r:
+                continue
+            if len(r) >= 4:
+                raw_rows.append((r[0], r[1], r[2], r[3]))
+            elif len(r) >= 3:
+                raw_rows.append((r[0], r[1], None, r[2]))
+    else:
+        raise HTTPException(400, "Định dạng file không được hỗ trợ. Vui lòng dùng .xlsx, .xls hoặc .csv")
+
+    parsed = []
+    for c_raw, n_raw, d_raw, t_raw in raw_rows:
+        code = _normalize_emp_code(c_raw)
+        scan_dt = _parse_scan_datetime(t_raw)
+        if not code or scan_dt is None:
+            continue
+        name = str(n_raw).strip() if n_raw is not None else ""
+        dept = str(d_raw).strip() if d_raw is not None else None
+        parsed.append((code, name, dept, scan_dt))
+
+    if not parsed:
+        raise HTTPException(400, "File không có dữ liệu quẹt thẻ hợp lệ (thiếu mã NV hoặc thời gian đúng định dạng).")
+
+    return parsed
+
+
+def _build_contiguous_date_ranges(dates: List[date]) -> List[Tuple[date, date]]:
+    if not dates:
+        return []
+    ordered = sorted(set(dates))
+    ranges = []
+    start = ordered[0]
+    prev = ordered[0]
+    for cur in ordered[1:]:
+        if cur == prev + timedelta(days=1):
+            prev = cur
+        else:
+            ranges.append((start, prev))
+            start = cur
+            prev = cur
+    ranges.append((start, prev))
+    return ranges
+
+
+async def _analyze_parsed_attendance(
+    db: AsyncSession,
+    parsed_rows: List[Tuple[str, str, Optional[str], datetime]],
+    filename: str,
+) -> dict:
+    """Phân tích dữ liệu chấm công trong file (chỉ đọc DB): tháng, ngày, trùng lặp và tháng chốt sổ."""
+    file_employees = {}
+    emp_min_date = {}
+    scans_by_calendar_date = defaultdict(list)
+
+    for code, name, _, scan_dt in parsed_rows:
+        if code not in file_employees or (name and not file_employees[code]):
+            file_employees[code] = name
+        d = scan_dt.date()
+        scans_by_calendar_date[d].append(scan_dt)
+        if code not in emp_min_date or d < emp_min_date[code]:
+            emp_min_date[code] = d
+
+    scan_calendar_dates = sorted(scans_by_calendar_date.keys())
+    spillover_tail_date: Optional[date] = None
+
+    # Nếu ngày cuối cùng CHỈ có lượt quẹt trước 6h sáng và ngày liền trước cũng nằm trong file,
+    # đó là giờ ra ca đêm của ngày trước — không tính là 1 ngày làm việc mới của ngày cuối.
+    if len(scan_calendar_dates) >= 2:
+        last_d = scan_calendar_dates[-1]
+        prev_d = scan_calendar_dates[-2]
+        if prev_d == last_d - timedelta(days=1) and all(
+            dt.time() < NIGHT_SHIFT_CUTOFF for dt in scans_by_calendar_date[last_d]
+        ):
+            spillover_tail_date = last_d
+
+    detected_dates = [d for d in scan_calendar_dates if d != spillover_tail_date]
+    if not detected_dates:
+        detected_dates = scan_calendar_dates
+        spillover_tail_date = None
+
+    # Nhóm các ngày theo tháng
+    dates_by_month = defaultdict(list)
+    for d in detected_dates:
+        dates_by_month[d.strftime("%Y-%m")].append(d)
+    month_keys = sorted(dates_by_month.keys())
+
+    # Kiểm tra tháng chốt sổ
+    lock_res = await db.execute(
+        select(MonthlyWorkdayConfig.month_key, MonthlyWorkdayConfig.is_locked).where(
+            MonthlyWorkdayConfig.month_key.in_(month_keys)
+        )
+    )
+    locked_map = {mk: bool(is_locked) for mk, is_locked in lock_res.all()}
+    locked_months = [mk for mk in month_keys if locked_map.get(mk)]
+
+    # Kiểm tra dữ liệu trùng trong AttendanceDaily
+    daily_res = await db.execute(
+        select(AttendanceDaily.work_date, func.count(AttendanceDaily.id))
+        .where(AttendanceDaily.work_date.in_(detected_dates))
+        .group_by(AttendanceDaily.work_date)
+    )
+    daily_counts = {w_date: int(cnt) for w_date, cnt in daily_res.all()}
+
+    # Kiểm tra thêm dữ liệu trùng ở AttendanceLog (trường hợp có raw log nhưng chưa có daily)
+    date_spans = _build_contiguous_date_ranges(detected_dates)
+    log_conditions = [
+        and_(
+            AttendanceLog.event_time >= datetime.combine(s_d, time(0, 0)),
+            AttendanceLog.event_time <= datetime.combine(e_d, time(23, 59, 59, 999999)),
+        )
+        for s_d, e_d in date_spans
+    ]
+    existing_log_dates = set()
+    if log_conditions:
+        log_date_res = await db.execute(
+            select(cast(AttendanceLog.event_time, Date)).where(or_(*log_conditions)).distinct()
+        )
+        detected_set = set(detected_dates)
+        for (ld,) in log_date_res.all():
+            if ld in detected_set:
+                existing_log_dates.add(ld)
+
+    # Kiểm tra nhân viên mới chưa có trong hệ thống
+    emp_res = await db.execute(select(Employee.employee_code))
+    existing_codes = {str(c).lstrip("'").strip() for (c,) in emp_res.all() if c is not None}
+    new_employees = [
+        {"employee_code": code, "full_name": name}
+        for code, name in sorted(file_employees.items())
+        if code not in existing_codes
+    ]
+
+    months_summary = []
+    all_duplicate_dates = []
+    total_duplicate_records = 0
+
+    for mk in month_keys:
+        m_dates = sorted(dates_by_month[mk])
+        m_existing_dates = [d for d in m_dates if daily_counts.get(d, 0) > 0 or d in existing_log_dates]
+        m_existing_records = sum(daily_counts.get(d, 0) for d in m_dates)
+        all_duplicate_dates.extend(m_existing_dates)
+        total_duplicate_records += m_existing_records
+
+        months_summary.append({
+            "month_key": mk,
+            "days_count": len(m_dates),
+            "date_from": m_dates[0].isoformat(),
+            "date_to": m_dates[-1].isoformat(),
+            "dates": [d.isoformat() for d in m_dates],
+            "date_ranges": [
+                {"from": s_d.isoformat(), "to": e_d.isoformat()}
+                for s_d, e_d in _build_contiguous_date_ranges(m_dates)
+            ],
+            "is_locked": bool(locked_map.get(mk, False)),
+            "existing_days_count": len(m_existing_dates),
+            "existing_dates": [d.isoformat() for d in m_existing_dates],
+            "existing_date_ranges": [
+                {"from": s_d.isoformat(), "to": e_d.isoformat()}
+                for s_d, e_d in _build_contiguous_date_ranges(m_existing_dates)
+            ],
+            "existing_records_count": m_existing_records,
+            "new_days_count": len(m_dates) - len(m_existing_dates),
+        })
+
+    return {
+        "filename": filename,
+        "total_raw_rows": len(parsed_rows),
+        "employees_count": len(file_employees),
+        "new_employees": new_employees,
+        "date_from": detected_dates[0].isoformat(),
+        "date_to": detected_dates[-1].isoformat(),
+        "total_days": len(detected_dates),
+        "months": months_summary,
+        "has_duplicates": len(all_duplicate_dates) > 0,
+        "duplicate_dates": [d.isoformat() for d in sorted(all_duplicate_dates)],
+        "duplicate_date_ranges": [
+            {"from": s_d.isoformat(), "to": e_d.isoformat()}
+            for s_d, e_d in _build_contiguous_date_ranges(all_duplicate_dates)
+        ],
+        "duplicate_records_count": total_duplicate_records,
+        "locked_months": locked_months,
+        # Internal helper fields (not exposed in preview JSON)
+        "_detected_dates": detected_dates,
+        "_spillover_tail_date": spillover_tail_date,
+        "_file_employees": file_employees,
+        "_emp_min_date": emp_min_date,
+    }
+
+
+@router.post("/attendance/preview")
+async def preview_import_attendance(
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: AppUser = Depends(require_roles(UserRole.ADMIN, UserRole.ACCOUNTANT)),
+):
+    """Đọc trước file chấm công: tự động nhận diện tháng/ngày, kiểm tra trùng lặp & khóa sổ (không ghi DB)."""
+    content = await file.read()
+    parsed_rows = _parse_attendance_file(content, file.filename or "")
+    analysis = await _analyze_parsed_attendance(db, parsed_rows, file.filename or "")
+    return {k: v for k, v in analysis.items() if not k.startswith("_")}
+
 
 @router.post("/attendance")
 async def import_attendance(
     file: UploadFile = File(...),
-    month_key: str = Form(...),
+    month_key: Optional[str] = Form(None),
+    confirm_overwrite: bool = Form(False),
     db: AsyncSession = Depends(get_db),
     current_user: AppUser = Depends(require_roles(UserRole.ADMIN, UserRole.ACCOUNTANT)),
 ):
-    await check_month_locked(db, month_key)
-    """Import file cham cong tu may cham cong.
-    Format: C1=Ma NV, C2=Ten, C3=Bo phan, C4=Thoi gian (datetime)
-    Bo phan trong file se bo qua, lay theo nhan vien trong DB.
-    Se xu ly: loai trung, nhom theo ngay, tinh first_check_in/last_check_out, luu vao attendance_daily.
-    Ca dem: scan truoc 6h sang => tinh la ca hom truoc."""
+    """Import file chấm công tự động nhận diện nhiều tháng/ngày.
+    Chỉ cập nhật AttendanceLog & AttendanceDaily cho đúng các ngày có trong file;
+    KHÔNG ảnh hưởng WorkSchedule (ca làm), XOvertimeConfig (tăng ca), MealApproval hay dữ liệu ngày khác."""
     try:
         content = await file.read()
-        filename = file.filename.lower()
-        
-        # 0. Detect file type and parse data
-        # Standard format: Column 1=Code, 2=Name, 3=Dept, 4=Time
-        data_rows = []
-        
-        if filename.endswith(".xlsx") or filename.endswith(".xls"):
-            import openpyxl
-            wb = openpyxl.load_workbook(BytesIO(content), data_only=True)
-            ws = wb[wb.sheetnames[0]]
-            for r in range(2, ws.max_row + 1):
-                c1 = ws.cell(r, 1).value
-                c2 = ws.cell(r, 2).value
-                c3 = ws.cell(r, 3).value
-                c4 = ws.cell(r, 4).value
-                if c1 is not None:
-                    data_rows.append((c1, c2, c3, c4))
-        elif filename.endswith(".csv"):
-            import csv
-            import io
-            # Try different encodings
-            text_content = ""
-            for encoding in ["utf-8-sig", "utf-8", "latin1", "cp1252"]:
-                try:
-                    text_content = content.decode(encoding)
-                    break
-                except UnicodeDecodeError:
-                    continue
-            
-            if not text_content:
-                raise HTTPException(400, "Khong the doc file CSV (sai encoding)")
-                
-            # Try different delimiters
-            dialect = None
-            try:
-                # Use a larger sample for sniffer
-                dialect = csv.Sniffer().sniff(text_content[:2048])
-            except:
-                pass
-            
-            reader = csv.reader(io.StringIO(text_content), dialect=dialect or "excel")
-            rows = list(reader)
-            # Skip header if needed (assume header exists if first col is not numeric)
-            start_idx = 0
-            if rows and len(rows[0]) > 0 and not str(rows[0][0]).isdigit():
-                start_idx = 1
-                
-            for r in rows[start_idx:]:
-                if not r: continue
-                if len(r) >= 4:
-                    data_rows.append((r[0], r[1], r[2], r[3]))
-                elif len(r) >= 2: # Min requirement
-                    data_rows.append((r[0], r[1], None, r[2] if len(r) > 2 else None))
-        else:
-            raise HTTPException(400, "Dinh dang file khong duoc ho tro. Vui long dung .xlsx hoặc .csv")
+        parsed_rows = _parse_attendance_file(content, file.filename or "")
+        analysis = await _analyze_parsed_attendance(db, parsed_rows, file.filename or "")
+
+        if analysis["locked_months"]:
+            locked_str = ", ".join(analysis["locked_months"])
+            raise HTTPException(
+                status_code=400,
+                detail=f"Dữ liệu tháng {locked_str} đã bị chốt (khóa), không thể import.",
+            )
+
+        if analysis["has_duplicates"] and not confirm_overwrite:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Phát hiện trùng dữ liệu chấm công ở {len(analysis['duplicate_dates'])} ngày. Vui lòng xác nhận ghi đè trước khi import.",
+            )
+
+        detected_dates: List[date] = analysis["_detected_dates"]
+        detected_dates_set = set(detected_dates)
+        spillover_tail_date: Optional[date] = analysis["_spillover_tail_date"]
+        file_employees: dict = analysis["_file_employees"]
+        emp_min_date: dict = analysis["_emp_min_date"]
+        min_detected_date = detected_dates[0]
+        max_detected_date = detected_dates[-1]
 
         batch_id = str(uuid.uuid4())[:8]
 
-        # 1. Thu thap thong tin nhan vien tu du lieu
-        file_employees = {} # code -> name
-        for c_raw, n_raw, _, _ in data_rows:
-            if c_raw is not None and n_raw is not None:
-                c = str(int(c_raw) if isinstance(c_raw, (float, int)) else str(c_raw).split('.')[0] if '.' in str(c_raw) else c_raw).strip().lstrip("'")
-                file_employees[c] = str(n_raw).strip()
-
-        # 2. Dong bo bang Employee
+        # 1. Đồng bộ danh sách nhân viên (CHỈ thêm mới/cập nhật họ tên & join_date, KHÔNG đụng ca mặc định/bộ phận)
         all_emps = (await db.execute(select(Employee))).scalars().all()
-        emp_by_code = {str(e.employee_code).lstrip("'"): e for e in all_emps}
-        
-        # Xac dinh ngay moc (dau thang duoc chon)
-        try:
-            y, m = map(int, month_key.split("-"))
-            ref_date = date(y, m, 1)
-        except:
-            ref_date = date.today().replace(day=1)
+        emp_by_code = {str(e.employee_code).lstrip("'").strip(): e for e in all_emps}
 
-        # Xu ly nhan vien trong file (moi hoac cap nhat)
         for code, name in file_employees.items():
+            ref_date = emp_min_date.get(code, min_detected_date)
             emp = emp_by_code.get(code)
             if emp:
-                if emp.full_name != name:
+                if name and emp.full_name != name:
                     emp.full_name = name
                 if emp.join_date is None or emp.join_date > ref_date:
                     emp.join_date = ref_date
             else:
                 new_emp = Employee(
                     employee_code=code,
-                    full_name=name,
+                    full_name=name or code,
                     is_active=True,
-                    join_date=ref_date
+                    join_date=ref_date,
                 )
                 db.add(new_emp)
 
-        await db.commit()
+        await db.flush()
 
-        # 2.5 Clear old data ONLY for dates found in the file (not entire month)
-        # This preserves data from previous imports for dates not in this file
-        y, m = map(int, month_key.split("-"))
-        days_in_month = calendar.monthrange(y, m)[1]
-        month_start = date(y, m, 1)
-        month_end = date(y, m, days_in_month)
-        
-        # First pass: determine which dates are in the file
-        file_dates = set()
-        for _, _, _, scan_time_raw in data_rows:
-            if scan_time_raw is None:
-                continue
-            st = scan_time_raw
-            if isinstance(st, str):
-                for fmt in ["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M"]:
-                    try:
-                        st = datetime.strptime(st, fmt)
-                        break
-                    except ValueError:
-                        continue
-            if isinstance(st, datetime):
-                file_dates.add(st.date())
-                # Scan trước 6h sáng thuộc ca đêm hôm trước
-                if st.time() < NIGHT_SHIFT_CUTOFF:
-                    file_dates.add(st.date() - timedelta(days=1))
-        
-        # Chỉ xóa trong phạm vi tháng được chọn
-        file_dates_in_month = sorted([d for d in file_dates if month_start <= d <= month_end])
-        
-        if file_dates_in_month:
-            # Delete Daily records chỉ cho ngày có trong file
-            await db.execute(delete(AttendanceDaily).where(
-                AttendanceDaily.work_date.in_(file_dates_in_month)
-            ))
-            
-            # Delete Raw Logs cho khoảng ngày trong file
-            min_file_date = min(file_dates_in_month)
-            max_file_date = max(file_dates_in_month)
-            log_start = datetime.combine(min_file_date, time(0, 0))
-            log_end = datetime.combine(max_file_date, time(23, 59, 59))
-            await db.execute(delete(AttendanceLog).where(and_(
-                AttendanceLog.event_time >= log_start,
-                AttendanceLog.event_time <= log_end
-            )))
-        
-        await db.commit()
+        # 2. Ghi nhận các cặp (employee_id, work_date) đã có trước khi ghi đè để đếm chính xác mới / ghi đè
+        existing_daily_res = await db.execute(
+            select(AttendanceDaily.employee_id, AttendanceDaily.work_date).where(
+                AttendanceDaily.work_date.in_(detected_dates)
+            )
+        )
+        existing_daily_pairs = {(eid, wd) for eid, wd in existing_daily_res.all()}
 
-        # Load lai employee code mapping
+        # 3. Xóa dữ liệu chấm công cũ CHỈ cho đúng các ngày có trong file (giữ nguyên mọi ngày khác,
+        #    và KHÔNG chạm tới WorkSchedule, XOvertimeConfig, MealApproval, CompanyHoliday)
+        await db.execute(
+            delete(AttendanceDaily).where(AttendanceDaily.work_date.in_(detected_dates))
+        )
+
+        date_spans = _build_contiguous_date_ranges(detected_dates)
+        log_delete_conditions = [
+            and_(
+                AttendanceLog.event_time >= datetime.combine(s_d, time(0, 0)),
+                AttendanceLog.event_time <= datetime.combine(e_d, time(23, 59, 59, 999999)),
+            )
+            for s_d, e_d in date_spans
+        ]
+        if spillover_tail_date is not None:
+            log_delete_conditions.append(
+                and_(
+                    AttendanceLog.event_time >= datetime.combine(spillover_tail_date, time(0, 0)),
+                    AttendanceLog.event_time < datetime.combine(spillover_tail_date, NIGHT_SHIFT_CUTOFF),
+                )
+            )
+        if log_delete_conditions:
+            await db.execute(delete(AttendanceLog).where(or_(*log_delete_conditions)))
+
+        await db.flush()
+
+        # 4. Nạp lại employee mapping cho toàn bộ khoảng ngày của file
         emp_result = await db.execute(
             select(Employee).where(
                 and_(
-                    or_(Employee.join_date.is_(None), Employee.join_date <= month_end),
-                    or_(Employee.leave_date.is_(None), Employee.leave_date >= month_start),
+                    or_(Employee.join_date.is_(None), Employee.join_date <= max_detected_date),
+                    or_(Employee.leave_date.is_(None), Employee.leave_date >= min_detected_date),
                 )
             )
         )
-        emp_map = {str(e.employee_code).lstrip("'"): e for e in emp_result.scalars().all()}
+        emp_map = {str(e.employee_code).lstrip("'").strip(): e for e in emp_result.scalars().all()}
 
-        # Load shifts
+        # Nạp danh mục ca (chỉ đọc)
         shift_result = await db.execute(select(ShiftTemplate))
-        shifts_by_code = {s.code: s for s in shift_result.scalars().all()}
-        shifts_by_id = {s.id: s for s in shift_result.scalars().all()}
+        shifts_list = shift_result.scalars().all()
+        shifts_by_code = {s.code: s for s in shifts_list}
+        shifts_by_id = {s.id: s for s in shifts_list}
 
-        # Parse raw scans
-        raw_scans = {}  # emp_code -> set of datetimes
+        # 5. Lưu raw logs & nhóm scan theo nhân viên
+        raw_scans = {}
         skipped_employees = set()
         total_rows = 0
 
-        for emp_code_raw, emp_name, _, scan_time in data_rows:
-            if emp_code_raw is None:
-                continue
-
-            emp_code = str(int(emp_code_raw) if isinstance(emp_code_raw, (float, int)) else str(emp_code_raw).split('.')[0] if '.' in str(emp_code_raw) else emp_code_raw).strip().lstrip("'")
-
+        for emp_code, emp_name, _, scan_dt in parsed_rows:
             if emp_code not in emp_map:
                 skipped_employees.add(emp_code)
                 continue
 
             emp = emp_map[emp_code]
-
-            if scan_time is None:
-                continue
-
-            if isinstance(scan_time, str):
-                # Try various formats
-                for fmt in ["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M"]:
-                    try:
-                        scan_time = datetime.strptime(scan_time, fmt)
-                        break
-                    except ValueError:
-                        continue
-
-            if not isinstance(scan_time, datetime):
-                continue
-
             total_rows += 1
             if emp_code not in raw_scans:
                 raw_scans[emp_code] = set()
-            raw_scans[emp_code].add(scan_time)
+            raw_scans[emp_code].add(scan_dt)
 
-            log = AttendanceLog(
-                employee_code=emp_code,
-                employee_name=str(emp_name or ""),
-                department=emp.department,
-                event_time=scan_time,
-                source_file=file.filename,
-                import_batch=batch_id,
-            )
-            db.add(log)
-
-        # 1.5 Validate months in file against month_key
-        # We check if the majority of scans or at least a significant portion match the month_key
-        # For simplicity and according to user request: if month_key is not in the set of months found, error out.
-        file_months = set()
-        for emp_code, scans in raw_scans.items():
-            for s_dt in scans:
-                file_months.add(s_dt.strftime("%Y-%m"))
-        
-        if file_months and month_key not in file_months:
-            sorted_months = sorted(list(file_months))
-            raise HTTPException(
-                status_code=400, 
-                detail=f"Dữ liệu trong file thuộc tháng {', '.join(sorted_months)}, không khớp với tháng {month_key} đã chọn. Vui lòng kiểm tra lại!"
+            db.add(
+                AttendanceLog(
+                    employee_code=emp_code,
+                    employee_name=emp_name,
+                    department=emp.department,
+                    event_time=scan_dt,
+                    source_file=file.filename,
+                    import_batch=batch_id,
+                )
             )
 
-        # Process: group by employee + work_date
-        # For night shifts: if scan is before NIGHT_SHIFT_CUTOFF (6am), it belongs to previous day
-        processed = 0
-        updated = 0
-
-        # Load schedule data for night shift detection
-        schedule_result = await db.execute(select(WorkSchedule))
+        # 6. Đọc WorkSchedule hiện có (KHÔNG sửa đổi) để phân ca đêm / ca NU chính xác
+        schedule_result = await db.execute(
+            select(WorkSchedule).where(
+                and_(
+                    WorkSchedule.work_date >= min_detected_date - timedelta(days=7),
+                    WorkSchedule.work_date <= max_detected_date + timedelta(days=1),
+                )
+            )
+        )
         schedule_map = {}
         for ws_rec in schedule_result.scalars().all():
             schedule_map[(ws_rec.employee_id, ws_rec.work_date)] = ws_rec.shift_id
 
-        # Grouping scans by work_date
-        # For non-NU shifts, use standard 6am cutoff.
-        # For NU shifts, use build_nu_shift_day_results logic.
-        
-        # 1. Identify NU employees and their potential dates
         nu_emp_ids = []
-        for emp_code, scans in raw_scans.items():
+        for emp_code in raw_scans:
             emp = emp_map[emp_code]
             if is_nu_dynamic_shift_code(emp.default_shift_code):
                 nu_emp_ids.append(emp.id)
             else:
-                # Check if they have NU in schedule
                 has_nu_sched = any(
-                    is_nu_dynamic_shift_code(shifts_by_id[sid].code if sid in shifts_by_id else "") 
-                    for (eid, _), sid in schedule_map.items() if eid == emp.id
+                    is_nu_dynamic_shift_code(shifts_by_id[sid].code if sid in shifts_by_id else "")
+                    for (eid, _), sid in schedule_map.items()
+                    if eid == emp.id
                 )
                 if has_nu_sched:
                     nu_emp_ids.append(emp.id)
-        
-        # 2. Get NU results if any
+
         nu_results_all = {}
+        nu_code_map = {}
         if nu_emp_ids:
-            # Prepare logs for build_nu_shift_day_results
             nu_logs = []
-            nu_code_map = {}
             for emp_code, scans in raw_scans.items():
                 emp = emp_map[emp_code]
-                if emp.id not in nu_emp_ids: continue
-                
+                if emp.id not in nu_emp_ids:
+                    continue
+
                 for s_dt in scans:
-                    nu_logs.append(type('Log', (), {'employee_id': emp.id, 'event_time': s_dt}))
-                
-                # Determine codes for all dates in scans
+                    nu_logs.append(type("Log", (), {"employee_id": emp.id, "event_time": s_dt}))
+
                 emp_dates = {s_dt.date() for s_dt in scans}
-                # Also include previous and next day to be safe
                 all_dates = set()
                 for d in emp_dates:
                     all_dates.add(d)
                     all_dates.add(d - timedelta(days=1))
                     all_dates.add(d + timedelta(days=1))
-                
+
                 for d in all_dates:
                     sid = schedule_map.get((emp.id, d))
                     s_code = emp.default_shift_code
                     if sid and sid in shifts_by_id:
                         s_code = shifts_by_id[sid].code
-                    
                     if is_nu_dynamic_shift_code(s_code):
                         nu_code_map[(emp.id, d)] = s_code
-            
+
             nu_results_all = build_nu_shift_day_results(nu_code_map, nu_emp_ids, nu_logs)
 
-        # 3. Final grouping and upsert
+        # 7. Tổng hợp & lưu AttendanceDaily chỉ cho các ngày thuộc file
+        processed = 0
+        updated = 0
+
         for emp_code, scans in raw_scans.items():
             emp = emp_map[emp_code]
-            
-            # Map scans to work_dates
-            # For NU: use nu_results_all to get the "correct" check times
-            # For others: use 6am cutoff
-            
-            daily_data = {} # work_date -> (first_in, last_out)
-            
+            daily_data = {}
+
+            # Các ngày dùng ca NU động: lấy giờ vào/ra từ nu_results_all
+            emp_nu_dates = set()
             if emp.id in nu_emp_ids:
-                # Use results from build_nu_shift_day_results
-                emp_results = {k[1]: v for k, v in nu_results_all.items() if k[0] == emp.id}
-                for w_date, res in emp_results.items():
-                    if res.check_in or res.check_out:
+                for (eid, w_date) in nu_code_map:
+                    if eid == emp.id:
+                        emp_nu_dates.add(w_date)
+                for (eid, w_date), res in nu_results_all.items():
+                    if eid == emp.id and w_date in detected_dates_set and (res.check_in or res.check_out):
                         daily_data[w_date] = (res.check_in, res.check_out)
-            else:
-                # Standard 6am cutoff
-                daily_scans = defaultdict(list)
-                for scan_dt in scans:
-                    work_date = scan_dt.date()
-                    if scan_dt.time() < NIGHT_SHIFT_CUTOFF:
-                        # Simple rule: if before 6am and not NU, check if yesterday was night shift
-                        prev_date = work_date - timedelta(days=1)
-                        sid = schedule_map.get((emp.id, prev_date))
-                        shift = shifts_by_id.get(sid) if sid else shifts_by_code.get(emp.default_shift_code)
-                        if shift and shift.is_night_shift:
-                            work_date = prev_date
+
+            # Các ngày không phải ca NU động (kể cả khi NV ca NU được xếp ca thường theo WorkSchedule): dùng mốc 6h sáng
+            daily_scans = defaultdict(list)
+            for scan_dt in scans:
+                work_date = scan_dt.date()
+                if scan_dt.time() < NIGHT_SHIFT_CUTOFF:
+                    prev_date = work_date - timedelta(days=1)
+                    sid = schedule_map.get((emp.id, prev_date))
+                    shift = shifts_by_id.get(sid) if sid else shifts_by_code.get(emp.default_shift_code)
+                    if shift and shift.is_night_shift:
+                        work_date = prev_date
+                if work_date in detected_dates_set and work_date not in emp_nu_dates:
                     daily_scans[work_date].append(scan_dt)
-                
-                for w_date, d_scans in daily_scans.items():
-                    d_scans.sort()
-                    daily_data[w_date] = (d_scans[0], d_scans[-1] if len(d_scans) > 1 else None)
+
+            for w_date, d_scans in daily_scans.items():
+                d_scans.sort()
+                daily_data[w_date] = (d_scans[0], d_scans[-1] if len(d_scans) > 1 else None)
 
             for work_date, (first_in, last_out) in daily_data.items():
                 total_hours = 0.0
                 if first_in and last_out and last_out > first_in:
                     total_hours = round((last_out - first_in).total_seconds() / 3600.0, 2)
 
-                # Upsert
-                existing = await db.execute(
-                    select(AttendanceDaily).where(
-                        and_(AttendanceDaily.employee_id == emp.id, AttendanceDaily.work_date == work_date)
-                    )
-                )
-                att = existing.scalar_one_or_none()
-                if att:
-                    att.first_check_in = first_in
-                    att.last_check_out = last_out
-                    att.total_hours = total_hours
-                    att.import_batch = batch_id
-                    updated += 1
-                else:
-                    att = AttendanceDaily(
+                db.add(
+                    AttendanceDaily(
                         employee_id=emp.id,
                         work_date=work_date,
                         first_check_in=first_in,
@@ -385,29 +599,45 @@ async def import_attendance(
                         total_hours=total_hours,
                         import_batch=batch_id,
                     )
-                    db.add(att)
+                )
+                if (emp.id, work_date) in existing_daily_pairs:
+                    updated += 1
+                else:
                     processed += 1
 
-        await db.commit()
-
-        # Ghi nhật ký
+        month_list = [m["month_key"] for m in analysis["months"]]
         await log_audit(
-            db, "attendance", batch_id, "IMPORT", current_user.username,
-            notes=f"Import {file.filename} - {month_key}. {processed} moi, {updated} cap nhat. {len(raw_scans)} NV."
+            db,
+            "attendance",
+            batch_id,
+            "IMPORT",
+            current_user.username,
+            notes=(
+                f"Import {file.filename} ({analysis['date_from']} -> {analysis['date_to']}, "
+                f"thang {', '.join(month_list)}). {processed} moi, {updated} ghi de. {len(raw_scans)} NV."
+            ),
         )
         await db.commit()
 
         return {
-            "message": f"Import thanh cong! {processed} moi, {updated} cap nhat",
+            "message": f"Import thành công! {processed} bản ghi mới, {updated} bản ghi ghi đè.",
             "batch_id": batch_id,
             "total_raw_rows": total_rows,
             "employees_processed": len(raw_scans),
             "days_created": processed,
             "days_updated": updated,
+            "date_from": analysis["date_from"],
+            "date_to": analysis["date_to"],
+            "total_days": analysis["total_days"],
+            "months": analysis["months"],
             "skipped_employees": list(skipped_employees)[:10] if skipped_employees else [],
             "filename": file.filename,
         }
+    except HTTPException:
+        await db.rollback()
+        raise
     except Exception as e:
+        await db.rollback()
         import traceback
         print(traceback.format_exc())
         raise HTTPException(status_code=500, detail=f"Internal Server Error during import: {str(e)}")

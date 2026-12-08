@@ -3,6 +3,7 @@ from datetime import date, datetime, time, timedelta
 import calendar
 import math
 import re
+import unicodedata
 from decimal import Decimal
 from io import BytesIO
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form
@@ -104,6 +105,22 @@ DOW_VN = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
 GRACE_MINUTES = 15  # Cho phep ve som 15p
 DRIVER_AUTO_OT_SHIFT_CODES = {"TX1", "TX2"}
 X_OT_SHIFT_CODES = {"X", "X40"}  # Ca hỗ trợ tăng ca theo ngày
+
+
+def _normalize_search_text(text: Optional[str]) -> str:
+    if not text:
+        return ""
+    decomposed = unicodedata.normalize("NFD", str(text))
+    stripped = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+    return stripped.replace("đ", "d").replace("Đ", "D").lower()
+
+
+def _matches_search(search: str, *fields: Optional[str]) -> bool:
+    tokens = [t for t in _normalize_search_text(search).split() if t]
+    if not tokens:
+        return True
+    haystack = " ".join(_normalize_search_text(f) for f in fields if f)
+    return all(token in haystack for token in tokens)
 
 
 class AttendanceCell(BaseModel):
@@ -445,6 +462,7 @@ async def get_attendance(
     department: Optional[str] = None,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
+    search: Optional[str] = None,
     night_allowance_rate: Optional[float] = 0.0,
     ot_style: Optional[str] = Query("old", description="old or new"),
     db: AsyncSession = Depends(get_db),
@@ -468,10 +486,13 @@ async def get_attendance(
     range_start = month_start
     range_end = month_end
 
-    if start_date:
-        range_start = date.fromisoformat(start_date)
-    if end_date:
-        range_end = date.fromisoformat(end_date)
+    try:
+        if start_date:
+            range_start = date.fromisoformat(start_date)
+        if end_date:
+            range_end = date.fromisoformat(end_date)
+    except ValueError:
+        raise HTTPException(400, "start_date/end_date phai la YYYY-MM-DD")
 
     if range_start > range_end:
         # Invalid range or no days in range
@@ -541,6 +562,11 @@ async def get_attendance(
         
     emp_result = await db.execute(emp_q)
     employees = list(emp_result.scalars().all())
+    if search and search.strip():
+        employees = [
+            e for e in employees
+            if _matches_search(search, e.employee_code, e.full_name, e.department, e.default_shift_code)
+        ]
 
     # Sắp xếp nhân viên theo thứ tự bộ phận, sau đó tới thứ tự nhân viên trong bộ phận
     from app.models.department import Department
@@ -638,27 +664,33 @@ async def get_attendance(
     )
 
     # Load X overtime configs cho tháng
-    xot_q = select(XOvertimeConfig).where(
-        and_(
-            XOvertimeConfig.work_date >= range_start,
-            XOvertimeConfig.work_date <= range_end,
-            XOvertimeConfig.employee_id.in_(emp_id_list),
+    if emp_id_list:
+        xot_q = select(XOvertimeConfig).where(
+            and_(
+                XOvertimeConfig.work_date >= range_start,
+                XOvertimeConfig.work_date <= range_end,
+                XOvertimeConfig.employee_id.in_(emp_id_list),
+            )
         )
-    )
-    xot_result = await db.execute(xot_q)
-    xot_map = {(c.employee_id, c.work_date): c for c in xot_result.scalars().all()}
+        xot_result = await db.execute(xot_q)
+        xot_map = {(c.employee_id, c.work_date): c for c in xot_result.scalars().all()}
+    else:
+        xot_map = {}
 
     # Load MealApproval data cho giờ làm bất thường
     from app.models.meal_approval import MealApproval
-    approval_q = select(MealApproval).where(
-        and_(
-            MealApproval.work_date >= range_start,
-            MealApproval.work_date <= range_end,
-            MealApproval.employee_id.in_(emp_id_list),
+    if emp_id_list:
+        approval_q = select(MealApproval).where(
+            and_(
+                MealApproval.work_date >= range_start,
+                MealApproval.work_date <= range_end,
+                MealApproval.employee_id.in_(emp_id_list),
+            )
         )
-    )
-    approval_result = await db.execute(approval_q)
-    approval_map = {(a.employee_id, a.work_date): a for a in approval_result.scalars().all()}
+        approval_result = await db.execute(approval_q)
+        approval_map = {(a.employee_id, a.work_date): a for a in approval_result.scalars().all()}
+    else:
+        approval_map = {}
 
     # Build rows
     rows = []
@@ -1139,54 +1171,93 @@ async def get_attendance(
 async def export_attendance(
     month_key: str = Query(..., description="YYYY-MM"),
     department: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    search: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
     current_user: AppUser = Depends(require_roles(UserRole.ADMIN, UserRole.ACCOUNTANT)),
 ):
-    """Xuất bảng chấm công chi tiết đa sheet theo tháng ra file Excel."""
+    """Xuất bảng chấm công chi tiết đa sheet theo tháng hoặc khoảng ngày ra file Excel."""
     import openpyxl
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
+
+    try:
+        year, month = map(int, month_key.split("-"))
+    except ValueError:
+        raise HTTPException(400, "month_key phai la YYYY-MM")
+
+    days_in_month = calendar.monthrange(year, month)[1]
+    range_start = date(year, month, 1)
+    range_end = date(year, month, days_in_month)
+
+    try:
+        if start_date:
+            range_start = date.fromisoformat(start_date)
+        if end_date:
+            range_end = date.fromisoformat(end_date)
+    except ValueError:
+        raise HTTPException(400, "start_date/end_date phai la YYYY-MM-DD")
+
+    if range_start > range_end:
+        raise HTTPException(400, "start_date khong duoc lon hon end_date")
 
     res = await get_attendance(
         month_key=month_key,
         employee_id=None,
         department=department,
+        start_date=start_date,
+        end_date=end_date,
+        search=search,
         db=db,
         current_user=current_user,
     )
 
+    has_custom_range = bool(start_date or end_date)
+    period_label = (
+        f"TỪ {range_start.strftime('%d/%m/%Y')} ĐẾN {range_end.strftime('%d/%m/%Y')}"
+        if has_custom_range
+        else f"THÁNG {month_key}"
+    )
+    is_cross_month = (range_start.year, range_start.month) != (range_end.year, range_end.month)
+    range_dates = [range_start + timedelta(days=i) for i in range((range_end - range_start).days + 1)]
+    search_active = bool(search and search.strip())
+    matched_emp_ids = [r.employee_id for r in res.rows]
+
     # Load approval data & shift templates for audit sheet
     from app.models.meal_approval import MealApproval
 
-    # Parse month dates
-    year, month = map(int, month_key.split("-"))
-    days_in_month = calendar.monthrange(year, month)[1]
-    range_start = date(year, month, 1)
-    range_end = date(year, month, days_in_month)
-
     # Fetch OT & Meal Approvals for Sheet 3
-    approval_q = select(MealApproval, Employee).join(Employee, Employee.id == MealApproval.employee_id).where(
-        and_(
-            MealApproval.work_date >= range_start,
-            MealApproval.work_date <= range_end,
+    if search_active and not matched_emp_ids:
+        approvals = []
+        schedules = []
+    else:
+        approval_q = select(MealApproval, Employee).join(Employee, Employee.id == MealApproval.employee_id).where(
+            and_(
+                MealApproval.work_date >= range_start,
+                MealApproval.work_date <= range_end,
+            )
         )
-    )
-    if department:
-        approval_q = approval_q.where(Employee.department == department)
-    approval_res = await db.execute(approval_q.order_by(MealApproval.work_date, Employee.employee_code))
-    approvals = approval_res.all()
+        if department:
+            approval_q = approval_q.where(Employee.department == department)
+        if search_active:
+            approval_q = approval_q.where(Employee.id.in_(matched_emp_ids))
+        approval_res = await db.execute(approval_q.order_by(MealApproval.work_date, Employee.employee_code))
+        approvals = approval_res.all()
 
-    # Fetch WorkSchedules overrides for Sheet 3
-    sched_q = select(WorkSchedule, Employee, ShiftTemplate).join(Employee, Employee.id == WorkSchedule.employee_id).outerjoin(ShiftTemplate, ShiftTemplate.id == WorkSchedule.shift_id).where(
-        and_(
-            WorkSchedule.work_date >= range_start,
-            WorkSchedule.work_date <= range_end,
+        # Fetch WorkSchedules overrides for Sheet 3
+        sched_q = select(WorkSchedule, Employee, ShiftTemplate).join(Employee, Employee.id == WorkSchedule.employee_id).outerjoin(ShiftTemplate, ShiftTemplate.id == WorkSchedule.shift_id).where(
+            and_(
+                WorkSchedule.work_date >= range_start,
+                WorkSchedule.work_date <= range_end,
+            )
         )
-    )
-    if department:
-        sched_q = sched_q.where(Employee.department == department)
-    sched_res = await db.execute(sched_q.order_by(WorkSchedule.work_date, Employee.employee_code))
-    schedules = sched_res.all()
+        if department:
+            sched_q = sched_q.where(Employee.department == department)
+        if search_active:
+            sched_q = sched_q.where(Employee.id.in_(matched_emp_ids))
+        sched_res = await db.execute(sched_q.order_by(WorkSchedule.work_date, Employee.employee_code))
+        schedules = sched_res.all()
 
     wb = openpyxl.Workbook()
     
@@ -1218,8 +1289,7 @@ async def export_attendance(
     align_left = Alignment(horizontal="left", vertical="center", wrap_text=True)
     align_right = Alignment(horizontal="right", vertical="center")
 
-    days = list(range(1, res.days_in_month + 1))
-    first_row_days = {cell.day: cell for cell in (res.rows[0].days if res.rows else [])}
+    first_row_days = {cell.work_date: cell for cell in (res.rows[0].days if res.rows else [])}
 
     # =========================================================
     # SHEET 1: BẢNG TỔNG HỢP (SUMMARY SHEET)
@@ -1229,22 +1299,22 @@ async def export_attendance(
     ws1.views.sheetView[0].showGridLines = True
 
     # Title block
-    ws1.merge_cells(start_row=1, start_column=1, end_row=1, end_column=13 + len(days))
+    ws1.merge_cells(start_row=1, start_column=1, end_row=1, end_column=13 + len(range_dates))
     ws1.cell(1, 1, "CÔNG TY TNHH HIỆP LỢI").font = font_company
     ws1.cell(1, 1).alignment = align_left
 
-    ws1.merge_cells(start_row=2, start_column=1, end_row=2, end_column=13 + len(days))
+    ws1.merge_cells(start_row=2, start_column=1, end_row=2, end_column=13 + len(range_dates))
     ws1.cell(2, 1, "MST: 3701609885").font = font_subtitle
     ws1.cell(2, 1).alignment = align_left
 
-    ws1.merge_cells(start_row=3, start_column=1, end_row=3, end_column=13 + len(days))
-    t1 = f"BẢNG TỔNG HỢP CHẤM CÔNG & TĂNG CA - THÁNG {month_key}"
+    ws1.merge_cells(start_row=3, start_column=1, end_row=3, end_column=13 + len(range_dates))
+    t1 = f"BẢNG TỔNG HỢP CHẤM CÔNG & TĂNG CA - {period_label}"
     if department:
         t1 += f" ({department.upper()})"
     ws1.cell(3, 1, t1).font = font_title
     ws1.cell(3, 1).alignment = align_center
 
-    ws1.merge_cells(start_row=4, start_column=1, end_row=4, end_column=13 + len(days))
+    ws1.merge_cells(start_row=4, start_column=1, end_row=4, end_column=13 + len(range_dates))
     ws1.cell(4, 1, "Xuất từ màn hình chấm công hệ thống").font = font_subtitle
     ws1.cell(4, 1).alignment = align_left
 
@@ -1265,11 +1335,12 @@ async def export_attendance(
         c.border = border_box
 
     day_start_col = len(h1_labels) + 1
-    for offset, day in enumerate(days):
+    for offset, dt in enumerate(range_dates):
         col_idx = day_start_col + offset
-        day_cell = first_row_days.get(day)
-        dow_str = day_cell.dow if day_cell else ""
-        label = f"{day}\n{dow_str}"
+        day_cell = first_row_days.get(str(dt))
+        dow_str = day_cell.dow if day_cell else DOW_VN[dt.weekday()]
+        day_label = f"{dt.day:02d}/{dt.month:02d}" if is_cross_month else str(dt.day)
+        label = f"{day_label}\n{dow_str}"
         c = ws1.cell(h1_row, col_idx, label)
         c.font = font_header
         c.alignment = align_center
@@ -1313,10 +1384,10 @@ async def export_attendance(
                 cell.fill = fill_summary
 
         # Day columns in Sheet 1
-        day_map = {cell.day: cell for cell in r.days}
-        for offset, day in enumerate(days):
+        day_map = {cell.work_date: cell for cell in r.days}
+        for offset, dt in enumerate(range_dates):
             col_idx = day_start_col + offset
-            cell_data = day_map.get(day)
+            cell_data = day_map.get(str(dt))
             
             disp_val = ""
             if cell_data:
@@ -1363,8 +1434,8 @@ async def export_attendance(
     }
     for c_letter, w in col_w1.items():
         ws1.column_dimensions[c_letter].width = w
-    for idx in range(day_start_col, day_start_col + len(days)):
-        ws1.column_dimensions[get_column_letter(idx)].width = 7.5
+    for idx in range(day_start_col, day_start_col + len(range_dates)):
+        ws1.column_dimensions[get_column_letter(idx)].width = 8.5 if is_cross_month else 7.5
 
     # =========================================================
     # SHEET 2: CHI TIẾT CHẤM CÔNG (DAILY DETAIL SHEET)
@@ -1378,7 +1449,7 @@ async def export_attendance(
     ws2.cell(1, 1).alignment = align_left
 
     ws2.merge_cells("A2:P2")
-    ws2.cell(2, 1, f"BẢNG CHI TIẾT CHẤM CÔNG HÀNG NGÀY — THÁNG {month_key}").font = font_title
+    ws2.cell(2, 1, f"BẢNG CHI TIẾT CHẤM CÔNG HÀNG NGÀY — {period_label}").font = font_title
     ws2.cell(2, 1).alignment = align_center
 
     ws2.merge_cells("A3:P3")
@@ -1572,7 +1643,7 @@ async def export_attendance(
     ws3.cell(1, 1).alignment = align_left
 
     ws3.merge_cells("A2:I2")
-    ws3.cell(2, 1, f"DANH SÁCH DUYỆT TĂNG CA VÀ PHÂN CA ĐẶC BIỆT — THÁNG {month_key}").font = font_title
+    ws3.cell(2, 1, f"DANH SÁCH DUYỆT TĂNG CA VÀ PHÂN CA ĐẶC BIỆT — {period_label}").font = font_title
     ws3.cell(2, 1).alignment = align_center
 
     # Section 1: OT & Meal Approvals Table
@@ -1580,16 +1651,21 @@ async def export_attendance(
 
     h3_labels1 = ["STT", "Ngày", "Mã NV", "Họ và tên", "Bộ phận", "Số giờ OT duyệt", "Số bữa ăn duyệt", "Trạng thái", "Ghi chú"]
     # Fetch XOvertimeConfig for Sheet 3
-    xot_q = select(XOvertimeConfig, Employee).join(Employee, Employee.id == XOvertimeConfig.employee_id).where(
-        and_(
-            XOvertimeConfig.work_date >= range_start,
-            XOvertimeConfig.work_date <= range_end,
+    if search_active and not matched_emp_ids:
+        xot_list = []
+    else:
+        xot_q = select(XOvertimeConfig, Employee).join(Employee, Employee.id == XOvertimeConfig.employee_id).where(
+            and_(
+                XOvertimeConfig.work_date >= range_start,
+                XOvertimeConfig.work_date <= range_end,
+            )
         )
-    )
-    if department:
-        xot_q = xot_q.where(Employee.department == department)
-    xot_res = await db.execute(xot_q.order_by(XOvertimeConfig.work_date, Employee.employee_code))
-    xot_list = xot_res.all()
+        if department:
+            xot_q = xot_q.where(Employee.department == department)
+        if search_active:
+            xot_q = xot_q.where(Employee.id.in_(matched_emp_ids))
+        xot_res = await db.execute(xot_q.order_by(XOvertimeConfig.work_date, Employee.employee_code))
+        xot_list = xot_res.all()
 
     # Section 1: OT & Meal Approvals Table
     ws3.cell(4, 1, "1. DANH SÁCH DUYỆT TĂNG CA THỦ CÔNG & PHỤ CẤP ĂN (XOVERTIME CONFIGS)").font = font_section
@@ -1738,7 +1814,8 @@ async def export_attendance(
     wb.save(stream)
     stream.seek(0)
 
-    filename = f"cham_cong_chi_tiet_{month_key}{'_' + department.replace(' ', '_') if department else ''}.xlsx"
+    period_slug = f"{range_start.isoformat()}_{range_end.isoformat()}" if has_custom_range else month_key
+    filename = f"cham_cong_chi_tiet_{period_slug}{'_' + department.replace(' ', '_') if department else ''}.xlsx"
     return StreamingResponse(
         stream,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
