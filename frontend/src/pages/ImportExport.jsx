@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Upload, Button, message, Modal, Tag, Divider, Alert, DatePicker, Table } from 'antd';
+import { Upload, Button, message, Modal, Tag, Divider, Alert, DatePicker, Table, Radio } from 'antd';
 import dayjs from 'dayjs';
 import {
   UploadOutlined,
@@ -71,6 +71,8 @@ export default function ImportExport() {
   const [attPreview, setAttPreview] = useState(null);
   const [importResult, setImportResult] = useState(null);
   const [restoreResult, setRestoreResult] = useState(null);
+  const [pendingRestoreFile, setPendingRestoreFile] = useState(null);
+  const [restoreMode, setRestoreMode] = useState('replace');
   const [otRange, setOtRange] = useState([dayjs().startOf('month'), dayjs()]);
   const [previewData, setPreviewData] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -134,12 +136,21 @@ export default function ImportExport() {
   };
 
   const restoreMut = useMutation({
-    mutationFn: (file) => {
+    mutationFn: ({ file, mode }) => {
       const fd = new FormData();
       fd.append('file', file);
-      return api.post('/import-export/restore', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+      fd.append('mode', mode || 'replace');
+      return api.post('/import-export/restore', fd, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 300000,
+      });
     },
-    onSuccess: (res) => { message.success(res.data.message); setRestoreResult(res.data); },
+    onSuccess: (res) => {
+      message.success(res.data.message);
+      setRestoreResult(res.data);
+      setPendingRestoreFile(null);
+      queryClient.invalidateQueries();
+    },
     onError: (e) => message.error(e.response?.data?.detail || 'Lỗi restore'),
   });
 
@@ -401,13 +412,8 @@ export default function ImportExport() {
                 accept=".json"
                 showUploadList={false}
                 beforeUpload={(file) => {
-                  Modal.confirm({
-                    title: 'Xác nhận Restore',
-                    content: 'Bạn có chắc muốn restore dữ liệu từ file backup? Dữ liệu trùng sẽ bị bỏ qua, dữ liệu mới sẽ được thêm vào.',
-                    okText: 'Restore',
-                    cancelText: 'Hủy',
-                    onOk: () => restoreMut.mutate(file),
-                  });
+                  setRestoreMode('replace');
+                  setPendingRestoreFile(file);
                   return false;
                 }}
               >
@@ -665,6 +671,79 @@ export default function ImportExport() {
                 showIcon
                 title="Dữ liệu hợp lệ — không có ngày trùng lặp"
                 description="Hệ thống sẽ thêm dữ liệu quẹt thẻ vào đúng các tháng & ngày nêu trên. Ca làm việc và cấu hình tăng ca không bị ảnh hưởng."
+              />
+            )}
+          </div>
+        )}
+      </Modal>
+      {/* ── MODAL XÁC NHẬN RESTORE BACKUP ── */}
+      <Modal
+        open={!!pendingRestoreFile}
+        onCancel={() => !restoreMut.isPending && setPendingRestoreFile(null)}
+        title={
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <DatabaseOutlined style={{ color: '#7c3aed' }} />
+            <span>Xác nhận khôi phục dữ liệu (Restore)</span>
+          </div>
+        }
+        width={540}
+        centered
+        maskClosable={!restoreMut.isPending}
+        footer={[
+          <Button key="cancel" disabled={restoreMut.isPending} onClick={() => setPendingRestoreFile(null)}>
+            Hủy
+          </Button>,
+          <Button
+            key="confirm"
+            type="primary"
+            danger={restoreMode === 'replace'}
+            loading={restoreMut.isPending}
+            onClick={() => restoreMut.mutate({ file: pendingRestoreFile, mode: restoreMode })}
+            style={restoreMode !== 'replace' ? { background: '#7c3aed', borderColor: '#7c3aed' } : undefined}
+          >
+            {restoreMode === 'replace' ? 'Ghi đè & Khôi phục toàn bộ' : 'Thêm dữ liệu còn thiếu'}
+          </Button>,
+        ]}
+      >
+        {pendingRestoreFile && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 8 }}>
+            <div style={{ fontSize: 13 }}>
+              File backup: <b>{pendingRestoreFile.name}</b>{' '}
+              <span style={{ color: '#6b7280' }}>({formatFileSize(pendingRestoreFile.size)})</span>
+            </div>
+
+            <Radio.Group
+              value={restoreMode}
+              onChange={(e) => setRestoreMode(e.target.value)}
+              disabled={restoreMut.isPending}
+              style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+            >
+              <Radio value="replace" style={{ alignItems: 'flex-start' }}>
+                <div>
+                  <div style={{ fontWeight: 600 }}>
+                    Ghi đè toàn bộ dữ liệu <Tag color="orange" style={{ marginLeft: 4 }}>Khuyên dùng</Tag>
+                  </div>
+                  <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>
+                    Xóa dữ liệu cũ (ca làm, nhân viên, lịch làm, chấm công, lương, công đoàn...) và khôi phục chính xác 100% theo file backup. Tài khoản đăng nhập được cập nhật mà không làm mất phiên hiện tại.
+                  </div>
+                </div>
+              </Radio>
+              <Radio value="merge" style={{ alignItems: 'flex-start' }}>
+                <div>
+                  <div style={{ fontWeight: 600 }}>Chỉ thêm dữ liệu còn thiếu (Merge)</div>
+                  <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>
+                    Giữ nguyên toàn bộ dữ liệu hiện có trên máy chủ, chỉ chèn thêm các bản ghi chưa tồn tại.
+                  </div>
+                </div>
+              </Radio>
+            </Radio.Group>
+
+            {restoreMode === 'replace' && (
+              <Alert
+                type="warning"
+                showIcon
+                title="Toàn bộ dữ liệu nghiệp vụ hiện tại trên máy chủ sẽ được thay thế bằng dữ liệu trong file backup (chạy trong 1 transaction — nếu có lỗi sẽ tự động hoàn tác)."
+                style={{ fontSize: 12 }}
               />
             )}
           </div>

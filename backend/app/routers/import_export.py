@@ -681,6 +681,8 @@ async def backup_database(
             return val.isoformat()
         if isinstance(val, Decimal):
             return float(val)
+        if isinstance(val, (dict, list)):
+            return val
         if not isinstance(val, (str, int, float, bool, type(None))):
             return str(val)
         return val
@@ -722,10 +724,31 @@ async def backup_database(
 @router.post("/restore")
 async def restore_database(
     file: UploadFile = File(...),
+    mode: str = Form("merge"),
     db: AsyncSession = Depends(get_db),
     current_user: AppUser = Depends(require_roles(UserRole.ADMIN)),
 ):
-    """Restore toàn bộ dữ liệu từ file backup JSON. Tự động tương thích phiên bản & reset sequence."""
+    """Restore toàn bộ dữ liệu từ file backup JSON.
+    - mode='replace': Xóa dữ liệu cũ các bảng nghiệp vụ và khôi phục 100% theo file backup (atomic).
+      Riêng app_users được cập nhật/thêm mới để giữ nguyên phiên đăng nhập và lịch sử chat.
+    - mode='merge': Chỉ thêm bản ghi chưa tồn tại, bỏ qua bản ghi trùng.
+    """
+    from sqlalchemy.sql.sqltypes import (
+        DateTime as SADateTime,
+        Date as SADate,
+        Time as SATime,
+        Boolean as SABoolean,
+        Integer as SAInteger,
+        Numeric as SANumeric,
+        Float as SAFloat,
+        JSON as SAJSON,
+    )
+    from app.database import Base
+
+    restore_mode = (mode or "merge").strip().lower()
+    if restore_mode not in ("replace", "merge"):
+        raise HTTPException(400, "Chế độ restore không hợp lệ (chỉ hỗ trợ 'replace' hoặc 'merge').")
+
     content = await file.read()
     try:
         backup = json.loads(content.decode("utf-8"))
@@ -763,88 +786,294 @@ async def restore_database(
         "audit_logs",
     ]
 
-    for table_name in TABLE_ORDER:
-        rows = tables_data.get(table_name)
-        if not isinstance(rows, list) or len(rows) == 0:
-            continue
+    # Thứ tự xóa ngược theo khóa ngoại (không xóa app_users để tránh lỗi FK với user_sessions / chat)
+    DELETE_ORDER = [
+        "audit_logs",
+        "union_event_members",
+        "union_events",
+        "union_transactions",
+        "union_members",
+        "advance_payments",
+        "advance_loans",
+        "payroll_payment_statuses",
+        "monthly_salaries",
+        "monthly_workday_configs",
+        "x_overtime_configs",
+        "meal_approvals",
+        "attendance_details",
+        "attendance_daily",
+        "attendance_logs",
+        "work_schedules",
+        "holiday_target_employees",
+        "holiday_exceptions",
+        "employees",
+        "company_holidays",
+        "shift_templates",
+        "departments",
+    ]
 
-        try:
+    def _coerce_value(col_type, val):
+        if val is None or col_type is None:
+            return val
+        if isinstance(col_type, SADateTime):
+            if isinstance(val, datetime):
+                return val if getattr(col_type, "timezone", False) else val.replace(tzinfo=None)
+            if isinstance(val, str):
+                s = val.strip()
+                if not s:
+                    return None
+                dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+                return dt if getattr(col_type, "timezone", False) else dt.replace(tzinfo=None)
+        elif isinstance(col_type, SADate):
+            if isinstance(val, datetime):
+                return val.date()
+            if isinstance(val, date):
+                return val
+            if isinstance(val, str):
+                s = val.strip()
+                return date.fromisoformat(s[:10]) if s else None
+        elif isinstance(col_type, SATime):
+            if isinstance(val, time):
+                return val
+            if isinstance(val, str):
+                s = val.strip()
+                return time.fromisoformat(s) if s else None
+        elif isinstance(col_type, SABoolean):
+            if isinstance(val, bool):
+                return val
+            if isinstance(val, (int, float)):
+                return bool(val)
+            if isinstance(val, str):
+                return val.strip().lower() in ("true", "1", "yes", "t")
+        elif isinstance(col_type, SAInteger):
+            if isinstance(val, bool):
+                return int(val)
+            if not isinstance(val, int):
+                return int(val)
+        elif isinstance(col_type, SANumeric):
+            if not isinstance(val, Decimal):
+                return Decimal(str(val))
+        elif isinstance(col_type, SAFloat):
+            if not isinstance(val, float):
+                return float(val)
+        elif isinstance(col_type, SAJSON):
+            if isinstance(val, (dict, list)):
+                return json.dumps(val, ensure_ascii=False)
+            if isinstance(val, str):
+                try:
+                    json.loads(val)
+                    return val
+                except Exception:
+                    import ast
+                    try:
+                        parsed = ast.literal_eval(val)
+                        return json.dumps(parsed, ensure_ascii=False, default=str)
+                    except Exception:
+                        return json.dumps(val, ensure_ascii=False)
+            return json.dumps(val, ensure_ascii=False, default=str)
+        return val
+
+    CHUNK_SIZE = 500
+
+    try:
+        existing_tables_res = await db.execute(
+            text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+        )
+        existing_tables = {r[0] for r in existing_tables_res.all()}
+
+        # Bước 1 (Replace mode): Xóa toàn bộ dữ liệu cũ các bảng nghiệp vụ theo thứ tự ngược FK
+        if restore_mode == "replace":
+            for tbl_del in DELETE_ORDER:
+                if tbl_del in existing_tables:
+                    await db.execute(text(f"DELETE FROM {tbl_del}"))
+
+        valid_user_ids = None
+
+        # Bước 2: Khôi phục từng bảng theo thứ tự FK
+        for table_name in TABLE_ORDER:
+            if table_name not in existing_tables:
+                continue
+
+            rows = tables_data.get(table_name)
+            if not isinstance(rows, list) or len(rows) == 0:
+                continue
+
             sample_res = await db.execute(text(f"SELECT * FROM {table_name} LIMIT 0"))
             valid_cols = set(sample_res.keys())
-        except Exception:
-            continue
+            sa_table = Base.metadata.tables.get(table_name)
+            col_types = {c.name: c.type for c in sa_table.columns} if sa_table is not None else {}
 
-        count = 0
-        for row in rows:
-            if not isinstance(row, dict) or "error" in row:
+            # Xử lý riêng app_users để không phá vỡ user_sessions / chat FKs
+            if table_name == "app_users":
+                existing_users_res = await db.execute(text("SELECT id, username FROM app_users"))
+                existing_by_id = {}
+                existing_by_username = {}
+                for uid, uname in existing_users_res.all():
+                    existing_by_id[uid] = uname
+                    existing_by_username[uname] = uid
+
+                count = 0
+                for row in rows:
+                    if not isinstance(row, dict) or "error" in row:
+                        continue
+                    row_data = {
+                        k: _coerce_value(col_types.get(k), v)
+                        for k, v in row.items()
+                        if k in valid_cols and v is not None
+                    }
+                    if not row_data or not row_data.get("username"):
+                        continue
+
+                    uname = row_data["username"]
+                    if uname in existing_by_username:
+                        if restore_mode == "replace":
+                            update_data = {k: v for k, v in row_data.items() if k not in ("id", "username")}
+                            if update_data:
+                                set_clause = ", ".join([f"{k} = :{k}" for k in update_data.keys()])
+                                update_data["_target_id"] = existing_by_username[uname]
+                                async with db.begin_nested():
+                                    await db.execute(
+                                        text(f"UPDATE app_users SET {set_clause} WHERE id = :_target_id"),
+                                        update_data,
+                                    )
+                                count += 1
+                        continue
+
+                    if "id" in row_data and row_data["id"] in existing_by_id:
+                        row_data.pop("id", None)
+
+                    cols = list(row_data.keys())
+                    stmt = f"INSERT INTO app_users ({', '.join(cols)}) VALUES ({', '.join(f':{c}' for c in cols)})"
+                    try:
+                        async with db.begin_nested():
+                            await db.execute(text(stmt), row_data)
+                        count += 1
+                    except Exception:
+                        pass
+
+                if count > 0:
+                    restored[table_name] = count
+                valid_user_ids = {
+                    r[0] for r in (await db.execute(text("SELECT id FROM app_users"))).all()
+                }
                 continue
 
-            already_exists = False
-            if "id" in row and row["id"] is not None:
-                r = await db.execute(text(f"SELECT 1 FROM {table_name} WHERE id = :id"), {"id": row["id"]})
-                if r.scalar_one_or_none():
-                    already_exists = True
+            if table_name == "meal_approvals" and valid_user_ids is None:
+                valid_user_ids = {
+                    r[0] for r in (await db.execute(text("SELECT id FROM app_users"))).all()
+                }
 
-            if not already_exists:
-                if table_name == "departments" and row.get("code"):
-                    r = await db.execute(text("SELECT 1 FROM departments WHERE code = :c"), {"c": row["code"]})
-                    if r.scalar_one_or_none(): already_exists = True
-                elif table_name == "shift_templates" and row.get("code"):
-                    r = await db.execute(text("SELECT 1 FROM shift_templates WHERE code = :c"), {"c": row["code"]})
-                    if r.scalar_one_or_none(): already_exists = True
-                elif table_name == "employees" and row.get("employee_code"):
-                    r = await db.execute(text("SELECT 1 FROM employees WHERE employee_code = :c"), {"c": row["employee_code"]})
-                    if r.scalar_one_or_none(): already_exists = True
-                elif table_name == "app_users" and row.get("username"):
-                    r = await db.execute(text("SELECT 1 FROM app_users WHERE username = :u"), {"u": row["username"]})
-                    if r.scalar_one_or_none(): already_exists = True
-                elif table_name == "company_holidays" and row.get("holiday_date"):
-                    r = await db.execute(text("SELECT 1 FROM company_holidays WHERE holiday_date = :d"), {"d": str(row["holiday_date"])[:10]})
-                    if r.scalar_one_or_none(): already_exists = True
+            # Trong merge mode, nạp trước các khóa hiện có (1 query thay vì N query)
+            existing_ids = set()
+            existing_unique = set()
+            if restore_mode == "merge":
+                if "id" in valid_cols:
+                    existing_ids = {r[0] for r in (await db.execute(text(f"SELECT id FROM {table_name}"))).all()}
+                if table_name == "departments":
+                    existing_unique = {r[0] for r in (await db.execute(text("SELECT code FROM departments"))).all()}
+                elif table_name == "shift_templates":
+                    existing_unique = {r[0] for r in (await db.execute(text("SELECT code FROM shift_templates"))).all()}
+                elif table_name == "employees":
+                    existing_unique = {r[0] for r in (await db.execute(text("SELECT employee_code FROM employees"))).all()}
+                elif table_name == "company_holidays":
+                    existing_unique = {r[0] for r in (await db.execute(text("SELECT holiday_date FROM company_holidays"))).all()}
 
-            if already_exists:
+            # Chuẩn bị dữ liệu đã ép kiểu & gom nhóm theo tập cột non-null để bulk insert
+            grouped_rows = defaultdict(list)
+            for row in rows:
+                if not isinstance(row, dict) or "error" in row:
+                    continue
+
+                row_data = {
+                    k: _coerce_value(col_types.get(k), v)
+                    for k, v in row.items()
+                    if k in valid_cols and v is not None
+                }
+                if not row_data:
+                    continue
+
+                if table_name == "meal_approvals" and "approved_by" in row_data:
+                    if row_data["approved_by"] not in valid_user_ids:
+                        row_data.pop("approved_by", None)
+
+                if restore_mode == "merge":
+                    if "id" in row_data and row_data["id"] in existing_ids:
+                        continue
+                    if table_name == "departments" and row_data.get("code") in existing_unique:
+                        continue
+                    if table_name == "shift_templates" and row_data.get("code") in existing_unique:
+                        continue
+                    if table_name == "employees" and row_data.get("employee_code") in existing_unique:
+                        continue
+                    if table_name == "company_holidays" and row_data.get("holiday_date") in existing_unique:
+                        continue
+
+                col_key = tuple(sorted(row_data.keys()))
+                grouped_rows[col_key].append(row_data)
+
+            count = 0
+            for col_key, batch_rows in grouped_rows.items():
+                col_names = ", ".join(col_key)
+                placeholders = ", ".join([f":{c}" for c in col_key])
+                stmt = text(f"INSERT INTO {table_name} ({col_names}) VALUES ({placeholders})")
+
+                for i in range(0, len(batch_rows), CHUNK_SIZE):
+                    chunk = batch_rows[i : i + CHUNK_SIZE]
+                    if restore_mode == "replace":
+                        await db.execute(stmt, chunk)
+                        count += len(chunk)
+                    else:
+                        try:
+                            async with db.begin_nested():
+                                await db.execute(stmt, chunk)
+                            count += len(chunk)
+                        except Exception:
+                            # Fallback từng dòng với savepoint khi có bản ghi trùng unique trong chunk (merge mode)
+                            for single_row in chunk:
+                                try:
+                                    async with db.begin_nested():
+                                        await db.execute(stmt, single_row)
+                                    count += 1
+                                except Exception:
+                                    pass
+
+            if count > 0:
+                restored[table_name] = count
+
+        # Bước 3: Reset PostgreSQL serial sequences (dùng savepoint để không làm lỗi transaction)
+        for table_name in TABLE_ORDER:
+            if table_name not in existing_tables:
                 continue
-
-            row_data = {k: v for k, v in row.items() if k in valid_cols and v is not None}
-            if not row_data:
-                continue
-
-            cols = list(row_data.keys())
-            col_names = ", ".join(cols)
-            placeholders = ", ".join([f":{c}" for c in cols])
-            stmt = f"INSERT INTO {table_name} ({col_names}) VALUES ({placeholders})"
-
             try:
-                await db.execute(text(stmt), row_data)
-                count += 1
+                async with db.begin_nested():
+                    await db.execute(text(f"""
+                        SELECT setval(
+                            pg_get_serial_sequence('{table_name}', 'id'),
+                            COALESCE((SELECT MAX(id) FROM {table_name}), 1),
+                            (SELECT MAX(id) FROM {table_name}) IS NOT NULL
+                        );
+                    """))
             except Exception:
                 pass
 
-        if count > 0:
-            restored[table_name] = count
-            await db.commit()
+        await db.commit()
 
-    for table_name in TABLE_ORDER:
-        try:
-            await db.execute(text(f"""
-                SELECT setval(
-                    pg_get_serial_sequence('{table_name}', 'id'),
-                    COALESCE((SELECT MAX(id) FROM {table_name}), 1),
-                    (SELECT MAX(id) FROM {table_name}) IS NOT NULL
-                );
-            """))
-        except Exception:
-            pass
-
-    await db.commit()
-
-    return {
-        "message": "Restore thành công!",
-        "restored": restored,
-        "backup_version": backup.get("version", "1.0"),
-        "backup_date": backup.get("created_at"),
-        "total_records": sum(restored.values()),
-    }
+        return {
+            "message": "Restore thành công!" if restore_mode == "replace" else "Restore (thêm dữ liệu mới) thành công!",
+            "mode": restore_mode,
+            "restored": restored,
+            "backup_version": backup.get("version", "1.0"),
+            "backup_date": backup.get("created_at"),
+            "total_records": sum(restored.values()),
+        }
+    except HTTPException:
+        await db.rollback()
+        raise
+    except Exception as e:
+        await db.rollback()
+        import traceback
+        print("RESTORE ERROR:", traceback.format_exc())
+        raise HTTPException(status_code=500, detail=f"Lỗi khi restore dữ liệu: {str(e)}")
 @router.get("/export-meal-allowance")
 async def export_meal_allowance(
     start_date: date = Query(...),
