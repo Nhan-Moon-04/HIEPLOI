@@ -176,6 +176,25 @@ async def update_employee(
     before_data = {c.name: getattr(emp, c.name) for c in emp.__table__.columns}
     
     update_data = request.model_dump(exclude_unset=True)
+    # Ràng buộc toàn vẹn: không cho phép trùng mã NV giữa 2 nhân viên đang làm việc
+    target_code = update_data.get("employee_code", emp.employee_code)
+    target_active = update_data.get("is_active", emp.is_active)
+    if target_active and target_code:
+        dup_res = await db.execute(
+            select(Employee).where(
+                and_(
+                    Employee.employee_code == target_code,
+                    Employee.is_active == True,
+                    Employee.id != employee_id,
+                )
+            )
+        )
+        if dup_res.scalar_one_or_none():
+            raise HTTPException(
+                status_code=400,
+                detail=f"Mã NV '{target_code}' đang được sử dụng bởi một nhân viên đang làm việc khác.",
+            )
+
     for key, value in update_data.items():
         setattr(emp, key, value)
 
@@ -217,11 +236,11 @@ async def delete_employee(
         # Xóa nhân viên
         await db.delete(emp)
         await db.commit() # Commit cả việc xóa và việc ghi log
-    except Exception as e:
+    except Exception:
         await db.rollback()
         raise HTTPException(
-            status_code=500, 
-            detail=f"Lỗi khi xóa nhân viên: {str(e)}"
+            status_code=500,
+            detail="Không thể xóa nhân viên do ràng buộc dữ liệu liên quan. Vui lòng chuyển sang trạng thái nghỉ việc.",
         )
 
     return {"message": f"Đã xóa nhân viên '{emp.full_name}'"}

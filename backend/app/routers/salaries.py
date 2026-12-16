@@ -13,6 +13,7 @@ import openpyxl
 from io import BytesIO
 from app.utils.audit_helper import log_audit
 from app.utils.lock_helper import check_month_locked
+from app.utils.security_guards import validate_upload_bytes, EXCEL_ONLY_EXTENSIONS, MAX_EXCEL_UPLOAD_BYTES
 
 router = APIRouter(prefix="/salaries", tags=["Salaries - Lương"])
 
@@ -247,6 +248,7 @@ async def import_base_salaries(
         raise HTTPException(400, "Tháng này đã bị khóa (chốt dữ liệu), không thể import lại lương.")
 
     content = await file.read()
+    validate_upload_bytes(content, file.filename, EXCEL_ONLY_EXTENSIONS, MAX_EXCEL_UPLOAD_BYTES)
     try:
         wb = openpyxl.load_workbook(BytesIO(content), data_only=True)
     except Exception:
@@ -361,6 +363,8 @@ async def lock_month(
     current_user: AppUser = Depends(require_roles(UserRole.ADMIN)),
 ):
     """Khóa/Mở khóa dữ liệu tháng. Chỉ admin."""
+    if action not in ("lock", "unlock"):
+        raise HTTPException(400, "Hành động không hợp lệ (chỉ hỗ trợ 'lock' hoặc 'unlock')")
     config_result = await db.execute(select(MonthlyWorkdayConfig).where(MonthlyWorkdayConfig.month_key == month_key))
     config = config_result.scalar_one_or_none()
 
@@ -368,7 +372,15 @@ async def lock_month(
         config = MonthlyWorkdayConfig(month_key=month_key)
         db.add(config)
 
+    prev_locked = bool(config.is_locked)
     config.is_locked = (action == 'lock')
+    await log_audit(
+        db, "monthly_workday_configs", month_key, "LOCK" if config.is_locked else "UNLOCK",
+        current_user.username,
+        before_data={"is_locked": prev_locked},
+        after_data={"is_locked": config.is_locked},
+        notes=f"{'Chốt (khóa)' if config.is_locked else 'Mở khóa'} dữ liệu tháng {month_key}"
+    )
     await db.commit()
     return {"message": "Đã chốt (khóa) dữ liệu tháng" if config.is_locked else "Đã mở khóa dữ liệu tháng"}
 
@@ -417,7 +429,14 @@ async def update_dependents(
     emp = await db.get(Employee, req.employee_id)
     if not emp:
         raise HTTPException(404, "Không tìm thấy nhân viên")
+    old_dep = emp.dependents
     emp.dependents = max(0, req.dependents)
+    await log_audit(
+        db, "employees", emp.id, "UPDATE", current_user.username,
+        before_data={"dependents": old_dep},
+        after_data={"dependents": emp.dependents},
+        notes=f"Cập nhật người phụ thuộc {emp.full_name}: {old_dep} → {emp.dependents}"
+    )
     await db.commit()
     return {"message": f"Đã cập nhật {emp.full_name}: {emp.dependents} người phụ thuộc"}
 
@@ -555,6 +574,8 @@ async def create_loan(
     current_user: AppUser = Depends(require_roles(UserRole.ADMIN, UserRole.ACCOUNTANT)),
 ):
     """Tạo khoản tạm ứng + tự động sinh advance_payments theo kế hoạch trả"""
+    if req.total_amount <= 0:
+        raise HTTPException(400, "Số tiền tạm ứng phải lớn hơn 0")
     # Kiểm tra khóa tháng cho toàn bộ các kỳ trả sắp tạo
     months = max(1, req.repayment_months)
     def add_months(d: date, n: int) -> date:
@@ -617,6 +638,11 @@ async def create_loan(
         )
         db.add(pay)
 
+    await log_audit(
+        db, "advance_loans", loan.id, "CREATE", current_user.username,
+        after_data={"employee_id": req.employee_id, "total_amount": req.total_amount, "months": months, "start_month": req.start_month},
+        notes=f"Tạo tạm ứng {req.total_amount:,.0f}đ cho {emp.full_name} ({months} kỳ)"
+    )
     await db.commit()
     return {"message": f"Tạo thành công khoản ứng {req.total_amount:,.0f}đ cho {emp.full_name} — {months} kỳ", "loan_id": loan.id}
 
@@ -653,6 +679,12 @@ async def cancel_loan(
     )
     loan.status = 'cancelled'
     loan.updated_at = datetime.utcnow()
+    await log_audit(
+        db, "advance_loans", loan_id, "CANCEL", current_user.username,
+        before_data={"status": "active", "total_amount": float(loan.total_amount)},
+        after_data={"status": "cancelled"},
+        notes=f"Hủy các kỳ trả tương lai của khoản ứng #{loan_id}"
+    )
     await db.commit()
     return {"message": "Đã hủy các kỳ trả chưa đến hạn"}
 

@@ -7,22 +7,23 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "postgresql+asyncpg://hieploi:hieploi2026@localhost:5432/hieploi_hr"
     DATABASE_URL_SYNC: str = "postgresql://hieploi:hieploi2026@localhost:5432/hieploi_hr"
 
-    # JWT
-    SECRET_KEY: str = "Nguyennhan2004.@"
+    # JWT (Luôn nạp từ .env trong production — KHÔNG hardcode secret thực trong mã nguồn)
+    SECRET_KEY: str = "dev-only-change-secret-key-in-env-min-32-chars"
     ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 43200   # 30 ngày
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 43200   # 30 ngày (giữ tương thích cấu hình hiện tại)
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30
 
     # App
     APP_NAME: str = "Hiệp Lợi HR System"
     DEBUG: bool = True
-    FRONTEND_URL: str = "http://localhost:5173"       # URL frontend để tạo reset link (mặc định)
+    FRONTEND_URL: str = "https://hieploivn.duckdns.org:444"       # URL frontend để tạo reset link (mặc định VPS)
+    ALLOWED_ORIGINS: str = "https://hieploivn.duckdns.org:444,http://localhost:5173"  # Danh sách CORS origins bổ sung (phân tách bằng dấu phẩy)
 
-    # SMTP Email (Gmail)
+    # SMTP Email (Gmail) — nạp từ .env
     SMTP_HOST: str = "smtp.gmail.com"
     SMTP_PORT: int = 587
-    SMTP_USER: str = "nthiennhan1611@gmail.com"
-    SMTP_PASSWORD: str = "anosszuexjijzino"            # App password (không có dấu cách)
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
     EMAIL_FROM_NAME: str = "Hiệp Lợi HR"
 
     # Security — Login lockout

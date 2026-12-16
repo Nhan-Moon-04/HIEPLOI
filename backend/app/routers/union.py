@@ -524,7 +524,9 @@ async def import_union_excel(
     current_user: AppUser = Depends(require_roles(UserRole.ADMIN)),
 ):
     """Import toàn bộ dữ liệu công đoàn từ file .xls"""
+    from app.utils.security_guards import validate_upload_bytes, XLS_ONLY_EXTENSIONS, MAX_EXCEL_UPLOAD_BYTES
     content = await file.read()
+    validate_upload_bytes(content, file.filename, XLS_ONLY_EXTENSIONS, MAX_EXCEL_UPLOAD_BYTES)
     try:
         wb = xlrd.open_workbook(file_contents=content)
     except Exception:

@@ -1,6 +1,9 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { DatePicker, Select, Spin, Tooltip, Button, Space, Modal, Input, InputNumber, Form, message, Popconfirm, Table as AntTable, Tag, Segmented } from 'antd';
+import {
+  DatePicker, Select, Spin, Tooltip, Button, Space, Modal, Input,
+  InputNumber, Form, message, Popconfirm, Table as AntTable, Tag, Segmented,
+} from 'antd';
 import {
   DollarCircleOutlined,
   DownloadOutlined,
@@ -11,15 +14,28 @@ import {
   MoonOutlined,
   ThunderboltOutlined,
   DeleteOutlined,
+  EditOutlined,
   CheckCircleOutlined,
   ExclamationCircleOutlined,
   ClockCircleOutlined,
+  EyeInvisibleOutlined,
+  EyeOutlined,
+  CoffeeOutlined,
+  FilterOutlined,
 } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import dayjs from 'dayjs';
 import api from '../api/client';
 import useAuthStore from '../stores/authStore';
 import useThemeStore from '../stores/themeStore';
+import {
+  PageHeader,
+  FilterToolbar,
+  KpiGrid,
+  KpiCard,
+  QuickFilterPills,
+  normalizeSearchText,
+} from '../components/Common/PageShell';
 
 const { RangePicker } = DatePicker;
 
@@ -52,22 +68,32 @@ export default function MealAllowance() {
   const isDark = useThemeStore((s) => s.mode) === 'dark';
   const queryClient = useQueryClient();
   const initialFilters = useMemo(() => getInitialFilters(), []);
+
   const [monthKey, setMonthKey] = useState(initialFilters.monthKey);
   const [dept, setDept] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [quickFilter, setQuickFilter] = useState('all'); // all | has_ot_eligible | has_manual | has_issue
   const [dateRange, setDateRange] = useState(initialFilters.dateRange);
   const [nightModal, setNightModal] = useState(false);
   const [nightAllowanceRate, setNightAllowanceRate] = useState(0);
-  const [nightOtTarget, setNightOtTarget] = useState(null); // { cell, employeeId }
+  const [nightOtTarget, setNightOtTarget] = useState(null); // { cell, employeeId, employeeName }
   const [nightOtSaving, setNightOtSaving] = useState(false);
+
+  // ─── Modal Quản lý tăng ca (nâng cấp tìm kiếm, lọc BP, ẩn tạm NV, sửa/xóa trực tiếp) ───
   const [quickModal, setQuickModal] = useState(false);
   const [quickTab, setQuickTab] = useState('eligible');
   const [selectedRowKeys, setSelectedRowKeys] = useState([]);
   const [selectedDeleteKeys, setSelectedDeleteKeys] = useState([]);
   const [quickSaving, setQuickSaving] = useState(false);
   const [quickDeleting, setQuickDeleting] = useState(false);
+  const [otSearch, setOtSearch] = useState('');
+  const [otDeptFilter, setOtDeptFilter] = useState(null);
+  const [otShiftFilter, setOtShiftFilter] = useState(null);
+  const [otTypeFilter, setOtTypeFilter] = useState('all'); // all | day18 | night23 | xnu_double | has_night | no_night
+  const [excludedEmpIds, setExcludedEmpIds] = useState([]); // tạm ẩn NV lặp lại nhiều khỏi danh sách rà soát
+  const [deletingSingleKey, setDeletingSingleKey] = useState(null);
 
-  // State cho Chỉnh sửa Tăng ca Thủ công (Double Click)
+  // State cho Chỉnh sửa Tăng ca Thủ công (Double Click hoặc bấm Sửa trong Đã thêm)
   const [editManualModal, setEditManualModal] = useState(false);
   const [editManualTarget, setEditManualTarget] = useState(null); // { cell, row }
   const [editManualMealCount, setEditManualMealCount] = useState(0);
@@ -80,6 +106,7 @@ export default function MealAllowance() {
   const [selectedApprovalKeys, setSelectedApprovalKeys] = useState([]);
   const [approvalSaving, setApprovalSaving] = useState(false);
   const [approvalReason, setApprovalReason] = useState('');
+  const [approvalSearch, setApprovalSearch] = useState('');
 
   useEffect(() => {
     const saved = localStorage.getItem('nightAllowanceRate');
@@ -113,21 +140,21 @@ export default function MealAllowance() {
       message.success(withNightPccd ? 'Đã thêm bữa ăn và PC ca đêm' : 'Đã thêm bữa ăn');
       setNightOtTarget(null);
       queryClient.invalidateQueries({ queryKey: ['attendance'] });
-    } catch {
-      message.error('Lỗi khi lưu');
+    } catch (e) {
+      message.error(e.response?.data?.detail || 'Lỗi khi lưu');
     } finally {
       setNightOtSaving(false);
     }
   };
 
-  // ─── XỬ LÝ DOUBLE-CLICK CHỈNH SỬA TĂNG CA THỦ CÔNG ──────────────────────────
-  const handleCellDoubleClick = (cell, row) => {
-    if (cell.status === 'no_data') return;
+  // ─── XỬ LÝ MỞ CHỈNH SỬA TĂNG CA THỦ CÔNG ──────────────────────────────────
+  const openManualEdit = (cell, row) => {
+    if (!cell || cell.status === 'no_data') return;
     setEditManualTarget({ cell, row });
     if (cell.has_manual_xot) {
-      setEditManualMealCount(cell.manual_meal_count || 1);
+      setEditManualMealCount(cell.manual_meal_count ?? 1);
       const hasNightTime = cell.manual_ot_end_time && cell.manual_ot_end_time >= '23:00';
-      setEditManualWithNight(hasNightTime || cell.night_allowance > 0);
+      setEditManualWithNight(Boolean(hasNightTime || cell.night_allowance > 0));
     } else {
       setEditManualMealCount(cell.meal_count || 1);
       setEditManualWithNight(cell.night_allowance > 0);
@@ -144,19 +171,15 @@ export default function MealAllowance() {
         employee_id: row.employee_id,
         work_date: cell.work_date,
         meal_count: editManualMealCount,
+        ot_end_time: editManualWithNight ? '23:30' : null,
       };
-      if (editManualWithNight) {
-        payload.ot_end_time = '23:30';
-      } else {
-        payload.ot_end_time = null;
-      }
       await api.put('/schedules/x-overtime', payload);
       message.success('Đã cập nhật tăng ca thủ công');
       setEditManualModal(false);
       setEditManualTarget(null);
       queryClient.invalidateQueries({ queryKey: ['attendance'] });
-    } catch {
-      message.error('Lỗi khi lưu');
+    } catch (e) {
+      message.error(e.response?.data?.detail || 'Lỗi khi lưu');
     } finally {
       setEditManualSaving(false);
     }
@@ -171,56 +194,47 @@ export default function MealAllowance() {
         params: {
           employee_id: row.employee_id,
           work_date: cell.work_date,
-        }
+        },
       });
       message.success('Đã xóa tăng ca thủ công (khôi phục tính tự động)');
       setEditManualModal(false);
       setEditManualTarget(null);
       queryClient.invalidateQueries({ queryKey: ['attendance'] });
-    } catch {
-      message.error('Lỗi khi xóa tăng ca');
+    } catch (e) {
+      message.error(e.response?.data?.detail || 'Lỗi khi xóa tăng ca');
     } finally {
       setEditManualSaving(false);
     }
   };
 
-  const handleQuickOtSave = async () => {
-    if (selectedRowKeys.length === 0) return;
-    setQuickSaving(true);
+  const handleDeleteSingleAddedOt = async (record) => {
+    setDeletingSingleKey(record.key);
     try {
-      const selected = eligibleList.filter((r) => selectedRowKeys.includes(r.key));
-      await Promise.all(
-        selected.map((r) =>
-          api.put('/schedules/x-overtime', {
-            employee_id: r.employee_id,
-            work_date: r.cell.work_date,
-            meal_count: 1,
-            ...(r.is_night ? { ot_end_time: '23:30' } : {}),
-          })
-        )
-      );
-      message.success(`Đã cập nhật ${selected.length} ngày tăng ca`);
-      setQuickModal(false);
-      setSelectedRowKeys([]);
+      await api.delete('/schedules/x-overtime', {
+        params: { employee_id: record.employee_id, work_date: record.cell.work_date },
+      });
+      setSelectedDeleteKeys((prev) => prev.filter((k) => k !== record.key));
+      message.success(`Đã xóa tăng ca ngày ${dayjs(record.cell.work_date).format('DD/MM')} của ${record.full_name}`);
       queryClient.invalidateQueries({ queryKey: ['attendance'] });
-    } catch {
-      message.error('Lỗi khi lưu hàng loạt');
+    } catch (e) {
+      message.error(e.response?.data?.detail || 'Lỗi khi xóa tăng ca');
     } finally {
-      setQuickSaving(false);
+      setDeletingSingleKey(null);
     }
   };
 
   const { data: att, isLoading } = useQuery({
     queryKey: ['attendance', monthKey, dept, dateRange[0]?.format('YYYY-MM-DD'), dateRange[1]?.format('YYYY-MM-DD'), nightAllowanceRate],
-    queryFn: () => api.get('/attendance', {
-      params: {
-        month_key: monthKey,
-        department: dept || undefined,
-        start_date: dateRange[0]?.format('YYYY-MM-DD'),
-        end_date: dateRange[1]?.format('YYYY-MM-DD'),
-        night_allowance_rate: nightAllowanceRate,
-      }
-    }).then((r) => r.data),
+    queryFn: () =>
+      api.get('/attendance', {
+        params: {
+          month_key: monthKey,
+          department: dept || undefined,
+          start_date: dateRange[0]?.format('YYYY-MM-DD'),
+          end_date: dateRange[1]?.format('YYYY-MM-DD'),
+          night_allowance_rate: nightAllowanceRate,
+        },
+      }).then((r) => r.data),
   });
 
   const { data: departments = [] } = useQuery({
@@ -231,16 +245,19 @@ export default function MealAllowance() {
 
   const s = att || { rows: [], days_in_month: 30 };
 
+  // ─── Danh sách OT cần thêm (kèm department để lọc bộ phận) ──────────────────
   const eligibleList = useMemo(() => {
     const result = [];
-    for (const row of (att?.rows || [])) {
-      for (const cell of (row.days || [])) {
+    for (const row of att?.rows || []) {
+      for (const cell of row.days || []) {
         if (cell.ot_eligible || cell.night_eligible || cell.xnu_double_eligible) {
           result.push({
             key: `${row.employee_id}_${cell.work_date}`,
             employee_id: row.employee_id,
             employee_code: row.employee_code,
             full_name: row.full_name,
+            department: row.department || '',
+            row,
             cell,
             is_night: !!cell.night_eligible,
             is_xnu_double: !!cell.xnu_double_eligible,
@@ -251,20 +268,21 @@ export default function MealAllowance() {
     return result.sort((a, b) => a.cell.work_date.localeCompare(b.cell.work_date));
   }, [att]);
 
-  // Danh sách OT đã thêm (manual XOT)
+  // ─── Danh sách OT đã thêm (manual XOT) ─────────────────────────────────────
   const addedOtList = useMemo(() => {
     const result = [];
-    for (const row of (att?.rows || [])) {
-      for (const cell of (row.days || [])) {
+    for (const row of att?.rows || []) {
+      for (const cell of row.days || []) {
         if (cell.has_manual_xot) {
           result.push({
             key: `${row.employee_id}_${cell.work_date}`,
             employee_id: row.employee_id,
             employee_code: row.employee_code,
             full_name: row.full_name,
-            department: row.department,
+            department: row.department || '',
+            row,
             cell,
-            has_night: cell.night_allowance > 0 && cell.manual_ot_end_time >= '23:00',
+            has_night: Boolean(cell.night_allowance > 0 && cell.manual_ot_end_time >= '23:00'),
           });
         }
       }
@@ -272,16 +290,128 @@ export default function MealAllowance() {
     return result.sort((a, b) => a.cell.work_date.localeCompare(b.cell.work_date));
   }, [att]);
 
+  // Thống kê số ngày theo từng nhân viên (giúp phát hiện nhanh ai xuất hiện nhiều để tạm ẩn)
+  const employeeMetaMap = useMemo(() => {
+    const map = new Map();
+    const list = quickTab === 'eligible' ? eligibleList : addedOtList;
+    list.forEach((item) => {
+      const prev = map.get(item.employee_id);
+      if (prev) {
+        prev.count += 1;
+      } else {
+        map.set(item.employee_id, {
+          employee_id: item.employee_id,
+          employee_code: item.employee_code,
+          full_name: item.full_name,
+          department: item.department,
+          count: 1,
+        });
+      }
+    });
+    return map;
+  }, [quickTab, eligibleList, addedOtList]);
+
+  const frequentEmployees = useMemo(() => {
+    return Array.from(employeeMetaMap.values())
+      .filter((e) => !excludedEmpIds.includes(e.employee_id))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
+  }, [employeeMetaMap, excludedEmpIds]);
+
   const uniqueShiftCodes = useMemo(() => {
     const codes = new Set();
-    eligibleList.forEach((r) => {
-      if (r.cell.shift_code) codes.add(r.cell.shift_code);
-    });
-    addedOtList.forEach((r) => {
-      if (r.cell.shift_code) codes.add(r.cell.shift_code);
-    });
-    return Array.from(codes).sort().map((c) => ({ text: c, value: c }));
+    eligibleList.forEach((r) => r.cell.shift_code && codes.add(r.cell.shift_code));
+    addedOtList.forEach((r) => r.cell.shift_code && codes.add(r.cell.shift_code));
+    return Array.from(codes).sort();
   }, [eligibleList, addedOtList]);
+
+  const modalDepartments = useMemo(() => {
+    const set = new Set();
+    eligibleList.forEach((r) => r.department && set.add(r.department));
+    addedOtList.forEach((r) => r.department && set.add(r.department));
+    return Array.from(set).sort();
+  }, [eligibleList, addedOtList]);
+
+  const toggleExcludeEmployee = (empId) => {
+    setExcludedEmpIds((prev) => {
+      if (prev.includes(empId)) {
+        return prev.filter((id) => id !== empId);
+      }
+      // Tự bỏ chọn các dòng của nhân viên vừa bị tạm ẩn để không áp dụng nhầm
+      const keysToDrop = new Set(
+        [...eligibleList, ...addedOtList]
+          .filter((item) => item.employee_id === empId)
+          .map((item) => item.key)
+      );
+      setSelectedRowKeys((curr) => curr.filter((k) => !keysToDrop.has(k)));
+      setSelectedDeleteKeys((curr) => curr.filter((k) => !keysToDrop.has(k)));
+      return [...prev, empId];
+    });
+  };
+
+  const filterOtRows = (list, tab) => {
+    const q = normalizeSearchText(otSearch);
+    return list.filter((r) => {
+      if (excludedEmpIds.includes(r.employee_id)) return false;
+      if (otDeptFilter && r.department !== otDeptFilter) return false;
+      if (otShiftFilter && r.cell.shift_code !== otShiftFilter) return false;
+      if (tab === 'eligible') {
+        if (otTypeFilter === 'day18' && (r.is_night || r.is_xnu_double)) return false;
+        if (otTypeFilter === 'night23' && !r.is_night) return false;
+        if (otTypeFilter === 'xnu_double' && !r.is_xnu_double) return false;
+      } else {
+        if (otTypeFilter === 'has_night' && !r.has_night) return false;
+        if (otTypeFilter === 'no_night' && r.has_night) return false;
+      }
+      if (q) {
+        const hay = normalizeSearchText(
+          `${r.employee_code} ${r.full_name} ${r.department} ${r.cell.shift_code || ''} ${dayjs(r.cell.work_date).format('DD/MM/YYYY')}`
+        );
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  };
+
+  const filteredEligibleList = useMemo(
+    () => filterOtRows(eligibleList, 'eligible'),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [eligibleList, otSearch, otDeptFilter, otShiftFilter, otTypeFilter, excludedEmpIds]
+  );
+
+  const filteredAddedOtList = useMemo(
+    () => filterOtRows(addedOtList, 'added'),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [addedOtList, otSearch, otDeptFilter, otShiftFilter, otTypeFilter, excludedEmpIds]
+  );
+
+  const handleQuickOtSave = async () => {
+    if (selectedRowKeys.length === 0) return;
+    setQuickSaving(true);
+    try {
+      const selected = eligibleList.filter(
+        (r) => selectedRowKeys.includes(r.key) && !excludedEmpIds.includes(r.employee_id)
+      );
+      if (selected.length === 0) return;
+      await Promise.all(
+        selected.map((r) =>
+          api.put('/schedules/x-overtime', {
+            employee_id: r.employee_id,
+            work_date: r.cell.work_date,
+            meal_count: 1,
+            ...(r.is_night ? { ot_end_time: '23:30' } : {}),
+          })
+        )
+      );
+      message.success(`Đã áp dụng tăng ca cho ${selected.length} ngày`);
+      setSelectedRowKeys([]);
+      queryClient.invalidateQueries({ queryKey: ['attendance'] });
+    } catch (e) {
+      message.error(e.response?.data?.detail || 'Lỗi khi lưu hàng loạt');
+    } finally {
+      setQuickSaving(false);
+    }
+  };
 
   const handleBulkDeleteOt = async () => {
     if (selectedDeleteKeys.length === 0) return;
@@ -298,8 +428,8 @@ export default function MealAllowance() {
       message.success(`Đã xóa ${selected.length} ngày tăng ca`);
       setSelectedDeleteKeys([]);
       queryClient.invalidateQueries({ queryKey: ['attendance'] });
-    } catch {
-      message.error('Lỗi khi xóa tăng ca');
+    } catch (e) {
+      message.error(e.response?.data?.detail || 'Lỗi khi xóa tăng ca');
     } finally {
       setQuickDeleting(false);
     }
@@ -308,15 +438,15 @@ export default function MealAllowance() {
   // ─── DANH SÁCH GIỜ LÀM BẤT THƯỜNG ────────────────────────────
   const irregularList = useMemo(() => {
     const result = [];
-    for (const row of (att?.rows || [])) {
-      for (const cell of (row.days || [])) {
+    for (const row of att?.rows || []) {
+      for (const cell of row.days || []) {
         if (cell.is_irregular) {
           result.push({
             key: `${row.employee_id}_${cell.work_date}`,
             employee_id: row.employee_id,
             employee_code: row.employee_code,
             full_name: row.full_name,
-            department: row.department,
+            department: row.department || '',
             cell,
             approval_id: cell.meal_approval_id,
             approval_status: cell.meal_approval_status || 'pending',
@@ -327,15 +457,31 @@ export default function MealAllowance() {
     return result.sort((a, b) => a.cell.work_date.localeCompare(b.cell.work_date));
   }, [att]);
 
-  const pendingIrregulars = useMemo(() => irregularList.filter(r => r.approval_status === 'pending'), [irregularList]);
-  const approvedIrregulars = useMemo(() => irregularList.filter(r => r.approval_status === 'approved'), [irregularList]);
+  const pendingIrregulars = useMemo(() => irregularList.filter((r) => r.approval_status === 'pending'), [irregularList]);
+  const approvedIrregulars = useMemo(() => irregularList.filter((r) => r.approval_status === 'approved'), [irregularList]);
+
+  const filteredPendingIrregulars = useMemo(() => {
+    const q = normalizeSearchText(approvalSearch);
+    if (!q) return pendingIrregulars;
+    return pendingIrregulars.filter((r) =>
+      normalizeSearchText(`${r.employee_code} ${r.full_name} ${r.department}`).includes(q)
+    );
+  }, [pendingIrregulars, approvalSearch]);
+
+  const filteredApprovedIrregulars = useMemo(() => {
+    const q = normalizeSearchText(approvalSearch);
+    if (!q) return approvedIrregulars;
+    return approvedIrregulars.filter((r) =>
+      normalizeSearchText(`${r.employee_code} ${r.full_name} ${r.department}`).includes(q)
+    );
+  }, [approvedIrregulars, approvalSearch]);
 
   const handleApproveIrregular = async () => {
     if (selectedApprovalKeys.length === 0) return;
     setApprovalSaving(true);
     try {
       const selected = irregularList.filter((r) => selectedApprovalKeys.includes(r.key));
-      const ids = selected.map(r => r.approval_id).filter(Boolean);
+      const ids = selected.map((r) => r.approval_id).filter(Boolean);
       if (ids.length === 0) {
         message.warning('Không có bản ghi để duyệt');
         return;
@@ -349,8 +495,8 @@ export default function MealAllowance() {
       setSelectedApprovalKeys([]);
       setApprovalReason('');
       queryClient.invalidateQueries({ queryKey: ['attendance'] });
-    } catch {
-      message.error('Lỗi khi duyệt');
+    } catch (e) {
+      message.error(e.response?.data?.detail || 'Lỗi khi duyệt');
     } finally {
       setApprovalSaving(false);
     }
@@ -361,7 +507,7 @@ export default function MealAllowance() {
     setApprovalSaving(true);
     try {
       const selected = irregularList.filter((r) => selectedApprovalKeys.includes(r.key));
-      const ids = selected.map(r => r.approval_id).filter(Boolean);
+      const ids = selected.map((r) => r.approval_id).filter(Boolean);
       if (ids.length === 0) return;
       await api.put('/meal-approvals/reject', {
         ids,
@@ -371,8 +517,8 @@ export default function MealAllowance() {
       setSelectedApprovalKeys([]);
       setApprovalReason('');
       queryClient.invalidateQueries({ queryKey: ['attendance'] });
-    } catch {
-      message.error('Lỗi khi từ chối');
+    } catch (e) {
+      message.error(e.response?.data?.detail || 'Lỗi khi từ chối');
     } finally {
       setApprovalSaving(false);
     }
@@ -385,78 +531,216 @@ export default function MealAllowance() {
       await api.delete(`/meal-approvals/${approvalId}`);
       message.success('Đã xóa lượt duyệt');
       queryClient.invalidateQueries({ queryKey: ['attendance'] });
-    } catch {
-      message.error('Lỗi khi xóa lượt duyệt');
+    } catch (e) {
+      message.error(e.response?.data?.detail || 'Lỗi khi xóa lượt duyệt');
     } finally {
       setApprovalSaving(false);
     }
   };
 
+  // ─── Cột cho Modal Quản lý tăng ca ─────────────────────────────────────────
   const quickOtColumns = [
     {
-      title: 'Họ tên',
+      title: 'Nhân viên',
       dataIndex: 'full_name',
+      width: 220,
+      render: (v, r) => {
+        const empCount = employeeMetaMap.get(r.employee_id)?.count || 1;
+        return (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontWeight: 700, fontSize: 12.5, color: 'var(--text-main)' }}>{v}</div>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                #{r.employee_code} {r.department ? `· ${r.department}` : ''}
+                {empCount > 1 && (
+                  <span style={{ marginLeft: 5, color: 'var(--brand-primary)', fontWeight: 600 }}>
+                    ({empCount} ngày)
+                  </span>
+                )}
+              </div>
+            </div>
+            <Tooltip title={`Ẩn tạm tất cả ${empCount} dòng của ${v}`}>
+              <Button
+                type="text"
+                size="small"
+                icon={<EyeInvisibleOutlined />}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleExcludeEmployee(r.employee_id);
+                }}
+                style={{ color: 'var(--text-muted)', flexShrink: 0 }}
+              />
+            </Tooltip>
+          </div>
+        );
+      },
+    },
+    {
+      title: 'Ca',
+      key: 'shift',
+      width: 68,
+      align: 'center',
+      render: (_, r) => <Tag style={{ fontSize: 11, margin: 0 }}>{r.cell.shift_code || '–'}</Tag>,
+    },
+    {
+      title: 'Ngày',
+      key: 'date',
+      width: 90,
+      sorter: (a, b) => a.cell.work_date.localeCompare(b.cell.work_date),
+      render: (_, r) => (
+        <span style={{ fontWeight: 600 }}>
+          {dayjs(r.cell.work_date).format('DD/MM')} <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>({r.cell.dow})</span>
+        </span>
+      ),
+    },
+    {
+      title: 'Giờ ra',
+      key: 'checkout',
+      width: 72,
+      align: 'center',
+      render: (_, r) =>
+        r.cell.check_out ? (
+          <b style={{ color: r.is_night ? 'var(--brand-primary)' : 'var(--hl-orange)' }}>
+            {dayjs(r.cell.check_out).format('HH:mm')}
+          </b>
+        ) : '–',
+    },
+    {
+      title: 'Loại OT',
+      key: 'type',
+      width: 148,
+      render: (_, r) => {
+        if (r.is_xnu_double) return <Tag color="volcano">2 ca liên tục (XNU)</Tag>;
+        return r.is_night
+          ? <Tag color="blue">OT sau 23h</Tag>
+          : <Tag color="orange">OT từ 18h (≥17h46)</Tag>;
+      },
+    },
+    {
+      title: 'Sẽ cộng thêm',
+      key: 'action_preview',
+      render: (_, r) => {
+        if (r.is_xnu_double) return <span style={{ fontSize: 12, color: 'var(--hl-orange)', fontWeight: 600 }}>+1 phần cơm tăng ca</span>;
+        return r.is_night
+          ? <span style={{ fontSize: 12, color: 'var(--brand-primary)', fontWeight: 600 }}>+1 bữa &amp; PC đêm</span>
+          : <span style={{ fontSize: 12, color: 'var(--hl-orange)', fontWeight: 600 }}>+1 bữa ăn tăng ca</span>;
+      },
+    },
+  ];
+
+  const addedOtColumns = [
+    {
+      title: 'Nhân viên',
+      dataIndex: 'full_name',
+      width: 220,
       render: (v, r) => (
-        <div>
-          <div style={{ fontWeight: 600, fontSize: 13 }}>{v}</div>
-          <div style={{ fontSize: 11, color: '#9ca3af' }}>{r.employee_code}</div>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontWeight: 700, fontSize: 12.5, color: 'var(--text-main)' }}>{v}</div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+              #{r.employee_code} {r.department ? `· ${r.department}` : ''}
+            </div>
+          </div>
+          <Tooltip title={`Ẩn tạm ${v} khỏi bảng lọc`}>
+            <Button
+              type="text"
+              size="small"
+              icon={<EyeInvisibleOutlined />}
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleExcludeEmployee(r.employee_id);
+              }}
+              style={{ color: 'var(--text-muted)', flexShrink: 0 }}
+            />
+          </Tooltip>
         </div>
       ),
     },
     {
       title: 'Ca',
       key: 'shift',
-      width: 55,
-      render: (_, r) => <Tag style={{ fontSize: 10, margin: 0 }}>{r.cell.shift_code || '–'}</Tag>,
-      sorter: (a, b) => {
-        const codeA = a.cell.shift_code || '';
-        const codeB = b.cell.shift_code || '';
-        return codeA.localeCompare(codeB);
-      },
-      filters: uniqueShiftCodes,
-      onFilter: (value, record) => record.cell.shift_code === value,
+      width: 68,
+      align: 'center',
+      render: (_, r) => <Tag style={{ fontSize: 11, margin: 0 }}>{r.cell.shift_code || '–'}</Tag>,
     },
     {
       title: 'Ngày',
       key: 'date',
-      width: 75,
-      render: (_, r) => dayjs(r.cell.work_date).format('DD/MM'),
+      width: 90,
+      sorter: (a, b) => a.cell.work_date.localeCompare(b.cell.work_date),
+      render: (_, r) => (
+        <span style={{ fontWeight: 600 }}>
+          {dayjs(r.cell.work_date).format('DD/MM')} <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>({r.cell.dow})</span>
+        </span>
+      ),
     },
     {
-      title: 'Giờ ra',
-      key: 'checkout',
+      title: 'Bữa OT',
+      key: 'meals',
       width: 72,
-      render: (_, r) => r.cell.check_out
-        ? <b style={{ color: r.is_night ? '#1d4ed8' : '#d97706' }}>{dayjs(r.cell.check_out).format('HH:mm')}</b>
-        : '–',
+      align: 'center',
+      render: (_, r) => <Tag color="orange">{r.cell.manual_meal_count ?? 0} bữa</Tag>,
     },
     {
-      title: 'Loại OT',
-      key: 'type',
-      width: 125,
-      render: (_, r) => {
-        if (r.is_xnu_double) {
-          return <Tag color="volcano" style={{ fontSize: 11 }}>2 ca liên tục (XNU)</Tag>;
-        }
-        return r.is_night
-          ? <Tag color="blue" style={{ fontSize: 11 }}>OT sau 23h</Tag>
-          : <Tag color="orange" style={{ fontSize: 11 }}>OT từ 18h (≥ 17h46)</Tag>;
-      },
+      title: 'PC Đêm',
+      key: 'night',
+      width: 90,
+      align: 'center',
+      render: (_, r) =>
+        r.has_night
+          ? <Tag color="blue">Có PC đêm</Tag>
+          : <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>Không</span>,
     },
     {
-      title: 'Sẽ thêm',
-      key: 'action',
-      render: (_, r) => {
-        if (r.is_xnu_double) {
-          return <span style={{ fontSize: 11, color: '#c2410c', fontWeight: 600 }}>1 phần cơm tăng ca</span>;
-        }
-        return r.is_night
-          ? <span style={{ fontSize: 11, color: '#1d4ed8' }}>1 bữa + PC đêm</span>
-          : <span style={{ fontSize: 11, color: '#d97706' }}>1 bữa ăn</span>;
-      },
+      title: 'Giờ ra OT',
+      key: 'ot_end',
+      width: 82,
+      align: 'center',
+      render: (_, r) =>
+        r.cell.manual_ot_end_time
+          ? <b style={{ color: r.has_night ? 'var(--brand-primary)' : 'var(--hl-orange)' }}>{r.cell.manual_ot_end_time}</b>
+          : <span style={{ color: 'var(--text-muted)' }}>–</span>,
+    },
+    {
+      title: 'Thao tác',
+      key: 'row_actions',
+      width: 112,
+      align: 'center',
+      render: (_, r) => (
+        <Space size={4}>
+          <Tooltip title="Chỉnh sửa số bữa & PC ca đêm">
+            <Button
+              size="small"
+              icon={<EditOutlined />}
+              onClick={() => openManualEdit(r.cell, r.row)}
+            >
+              Sửa
+            </Button>
+          </Tooltip>
+          <Popconfirm
+            title={`Xóa tăng ca ngày ${dayjs(r.cell.work_date).format('DD/MM')}?`}
+            description="Khôi phục tính toán tự động cho ngày này."
+            onConfirm={() => handleDeleteSingleAddedOt(r)}
+            okText="Xóa"
+            cancelText="Hủy"
+            okButtonProps={{ danger: true }}
+          >
+            <Tooltip title="Xóa dòng tăng ca này">
+              <Button
+                size="small"
+                danger
+                type="text"
+                loading={deletingSingleKey === r.key}
+                icon={<DeleteOutlined />}
+              />
+            </Tooltip>
+          </Popconfirm>
+        </Space>
+      ),
     },
   ];
 
+  // ─── Days & Cell Render (giữ nguyên 100% logic hiển thị nghiệp vụ) ─────────
   let days = [];
   if (dateRange[0] && dateRange[1]) {
     const totalDays = dateRange[1].diff(dateRange[0], 'day') + 1;
@@ -472,10 +756,9 @@ export default function MealAllowance() {
     }));
   }
 
-  const renderMealCell = (cell, employeeId) => {
+  const renderMealCell = (cell, employeeId, employeeName) => {
     if (cell.status === 'no_data') return <span className="ma-cell-dot">·</span>;
 
-    // Giờ làm bất thường - cần duyệt
     if (cell.is_irregular) {
       const approvalStatus = cell.meal_approval_status || 'pending';
       const isApproved = approvalStatus === 'approved';
@@ -485,19 +768,19 @@ export default function MealAllowance() {
 
       let bgColor, textColor, borderColor, statusLabel;
       if (isApproved) {
-        bgColor = isDark ? 'rgba(34,197,94,0.15)' : '#dcfce7';
-        textColor = isDark ? '#4ade80' : '#15803d';
-        borderColor = isDark ? 'rgba(34,197,94,0.35)' : '#86efac';
+        bgColor = isDark ? 'rgba(45,212,191,0.16)' : '#dcfce7';
+        textColor = isDark ? '#5eead4' : '#15803d';
+        borderColor = isDark ? 'rgba(45,212,191,0.35)' : '#86efac';
         statusLabel = '✓ Đã duyệt';
       } else if (isRejected) {
-        bgColor = isDark ? 'rgba(239,68,68,0.12)' : '#fef2f2';
-        textColor = isDark ? '#f87171' : '#991b1b';
-        borderColor = isDark ? 'rgba(239,68,68,0.30)' : '#fca5a5';
+        bgColor = isDark ? 'rgba(251,113,133,0.16)' : '#fef2f2';
+        textColor = isDark ? '#fda4af' : '#991b1b';
+        borderColor = isDark ? 'rgba(251,113,133,0.34)' : '#fca5a5';
         statusLabel = '✗ Đã từ chối';
       } else {
-        bgColor = isDark ? 'rgba(245,158,11,0.12)' : '#fef3c7';
-        textColor = isDark ? '#fbbf24' : '#92400e';
-        borderColor = isDark ? 'rgba(251,191,36,0.35)' : '#fcd34d';
+        bgColor = isDark ? 'rgba(245,158,11,0.16)' : '#fef3c7';
+        textColor = isDark ? '#fcd34d' : '#92400e';
+        borderColor = isDark ? 'rgba(251,191,36,0.36)' : '#fcd34d';
         statusLabel = '⏳ Chờ duyệt';
       }
 
@@ -514,7 +797,7 @@ export default function MealAllowance() {
             {isApproved && amount > 0 && <div className="ma-tooltip-amount meal">Tiền ăn: <b>{amount.toLocaleString()} đ</b></div>}
             {!isWorker && !isApproved && (
               <div style={{ color: '#fbbf24', fontSize: 11, marginTop: 4, borderTop: '1px dashed #374151', paddingTop: 4 }}>
-                💡 Mở "Duyệt giờ bất thường" để xử lý
+                Mở "Duyệt giờ bất thường" để xử lý
               </div>
             )}
           </div>
@@ -550,9 +833,9 @@ export default function MealAllowance() {
             display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
             minWidth: 32, padding: '1px 5px', borderRadius: 5,
             fontSize: 11, fontWeight: 700,
-            background: isDark ? 'rgba(239,68,68,0.15)' : '#fee2e2',
-            color: isDark ? '#f87171' : '#b91c1c',
-            border: `1px solid ${isDark ? 'rgba(239,68,68,0.30)' : '#fca5a5'}`,
+            background: isDark ? 'rgba(251,113,133,0.16)' : '#fee2e2',
+            color: isDark ? '#fda4af' : '#b91c1c',
+            border: `1px solid ${isDark ? 'rgba(251,113,133,0.34)' : '#fca5a5'}`,
           }}>
             {shortAmount || '!'}
           </div>
@@ -567,7 +850,7 @@ export default function MealAllowance() {
         <Tooltip title={isWorker ? `Ra ${cell.check_out ? dayjs(cell.check_out).format('HH:mm') : ''} — quá 23h` : `Ra ${cell.check_out ? dayjs(cell.check_out).format('HH:mm') : ''} — quá 23h, click để xử lý`}>
           <div
             className="ma-cell-val ma-cell-val--night-eligible"
-            onClick={() => !isWorker && setNightOtTarget({ cell, employeeId })}
+            onClick={() => !isWorker && setNightOtTarget({ cell, employeeId, employeeName })}
             style={{ cursor: isWorker ? 'default' : 'pointer' }}
           >
             {shortAmount}
@@ -595,8 +878,8 @@ export default function MealAllowance() {
           <div className="ma-tooltip-row">Thời gian làm: <b>{cell.actual_hours || 16} tiếng (2 ca)</b></div>
           <div className="ma-tooltip-amount meal">Tiền ăn hiện tại: <b>{amount.toLocaleString()} đ (1 bữa)</b></div>
           {!isWorker && (
-            <div style={{ color: '#ea580c', fontSize: 11, marginTop: 4, borderTop: '1px dashed rgba(255,255,255,0.2)', paddingTop: 4 }}>
-              ⚡ Làm 2 ca liên tục (Click để thêm phần cơm)
+            <div style={{ color: '#fb923c', fontSize: 11, marginTop: 4, borderTop: '1px dashed rgba(255,255,255,0.2)', paddingTop: 4 }}>
+              Làm 2 ca liên tục (Click để thêm phần cơm)
             </div>
           )}
         </div>
@@ -654,8 +937,8 @@ export default function MealAllowance() {
           {cell.check_out && <div className="ma-tooltip-row">Ra: <b>{dayjs(cell.check_out).format('HH:mm')}</b></div>}
           <div className="ma-tooltip-amount meal">Tiền ăn: <b>{amount.toLocaleString()} đ</b></div>
           {!isWorker && (
-            <div style={{ color: '#d97706', fontSize: 11, marginTop: 4, borderTop: '1px dashed rgba(255,255,255,0.2)', paddingTop: 4 }}>
-              ⚡ Có dấu hiệu tăng ca (Click để thêm bữa)
+            <div style={{ color: '#fbbf24', fontSize: 11, marginTop: 4, borderTop: '1px dashed rgba(255,255,255,0.2)', paddingTop: 4 }}>
+              Có dấu hiệu tăng ca (Click để thêm bữa)
             </div>
           )}
         </div>
@@ -670,6 +953,7 @@ export default function MealAllowance() {
           </Tooltip>
         );
       }
+
       return (
         <Popconfirm
           title="Thêm bữa tăng ca?"
@@ -711,11 +995,11 @@ export default function MealAllowance() {
 
     const extraClass = isXnuDoubleConfirmed
       ? 'ma-cell-val--xnu-double-confirmed'
-      : (hasActiveManual
+      : hasActiveManual
         ? (isManualNight ? 'ma-cell-val--manual-night' : 'ma-cell-val--manual-meal')
-        : (cell.night_allowance > 0
+        : cell.night_allowance > 0
           ? 'ma-cell-val--night'
-          : (cell.meal_count >= 2 ? 'ma-cell-val--double' : '')));
+          : (cell.meal_count >= 2 ? 'ma-cell-val--double' : '');
 
     return (
       <Tooltip title={
@@ -727,17 +1011,21 @@ export default function MealAllowance() {
           {cell.check_in && <div className="ma-tooltip-row">Vào: <b>{dayjs(cell.check_in).format('HH:mm')}</b></div>}
           {cell.check_out && <div className="ma-tooltip-row">Ra: <b>{dayjs(cell.check_out).format('HH:mm')}</b></div>}
           <div className="ma-tooltip-amount meal">Tiền ăn: <b>{amount.toLocaleString()} đ</b></div>
-          {cell.meal_count >= 2 && <div className="ma-tooltip-row" style={{ color: '#2563eb' }}>Bữa ăn: <b>{cell.meal_count} bữa</b></div>}
+          {cell.meal_count >= 2 && <div className="ma-tooltip-row" style={{ color: '#60a5fa' }}>Bữa ăn: <b>{cell.meal_count} bữa</b></div>}
           {cell.night_allowance > 0 && <div className="ma-tooltip-amount night">PC Đêm: <b>{cell.night_allowance.toLocaleString()} đ</b></div>}
           {isXnuDoubleConfirmed && (
             <div className="ma-tooltip-row" style={{ color: '#34d399', fontWeight: 700, marginTop: 2 }}>
               ★ Ca XNU: Làm 2 ca liên tục ({cell.xnu_double_desc || '16h'})
             </div>
           )}
-          {hasActiveManual && !isXnuDoubleConfirmed && <div className="ma-tooltip-row" style={{ color: '#7c3aed', fontWeight: 600, marginTop: 2 }}>★ Nhập thủ công</div>}
+          {hasActiveManual && !isXnuDoubleConfirmed && (
+            <div className="ma-tooltip-row" style={{ color: '#a78bfa', fontWeight: 600, marginTop: 2 }}>
+              ★ Tăng ca thủ công
+            </div>
+          )}
           {!isWorker && cell.status !== 'no_data' && (
-            <div style={{ color: '#9ca3af', fontSize: 10, marginTop: 4, borderTop: '1px dashed #e5e7eb', paddingTop: 4 }}>
-              💡 Double-click để chỉnh sửa thủ công
+            <div style={{ color: '#9ca3af', fontSize: 10, marginTop: 4, borderTop: '1px dashed #475569', paddingTop: 4 }}>
+              Double-click để chỉnh sửa thủ công
             </div>
           )}
         </div>
@@ -749,21 +1037,49 @@ export default function MealAllowance() {
     );
   };
 
-  const totalMeal = s.rows?.reduce((sum, r) => sum + (r.summary?.total_meal_allowance || 0), 0) || 0;
-  const totalNight = s.rows?.reduce((sum, r) => sum + (r.summary?.total_night_allowance || 0), 0) || 0;
+  // ─── Filter & Aggregates ───────────────────────────────────────────────────
+  const rowStats = useMemo(() => {
+    const rows = s.rows || [];
+    let withOtEligible = 0;
+    let withManual = 0;
+    let withIssue = 0;
+    rows.forEach((r) => {
+      const ds = r.days || [];
+      if (ds.some((c) => c.ot_eligible || c.night_eligible || c.xnu_double_eligible)) withOtEligible++;
+      if (ds.some((c) => c.has_manual_xot)) withManual++;
+      if (ds.some((c) => c.status === 'forgot_scan' || c.is_irregular)) withIssue++;
+    });
+    return { total: rows.length, withOtEligible, withManual, withIssue };
+  }, [s.rows]);
 
-  const normalizedSearch = searchTerm.trim().toLowerCase();
-  const filteredRows = (s.rows || []).filter((row) => {
-    if (!normalizedSearch) return true;
-    const code = String(row.employee_code || '').toLowerCase();
-    const name = String(row.full_name || '').toLowerCase();
-    if (code.includes(normalizedSearch) || name.includes(normalizedSearch)) return true;
-    const numericNeedle = normalizedSearch.replace(/[^0-9]/g, '');
-    if (!numericNeedle) return false;
-    const mealStr = String(Math.round(row.summary?.total_meal_allowance || 0));
-    const totalStr = String(Math.round((row.summary?.total_meal_allowance || 0) + (row.summary?.total_night_allowance || 0)));
-    return mealStr.includes(numericNeedle) || totalStr.includes(numericNeedle);
-  });
+  const filteredRows = useMemo(() => {
+    const q = normalizeSearchText(searchTerm);
+    const numericNeedle = searchTerm.trim().replace(/[^0-9]/g, '');
+    return (s.rows || []).filter((row) => {
+      if (quickFilter === 'has_ot_eligible' && !(row.days || []).some((c) => c.ot_eligible || c.night_eligible || c.xnu_double_eligible)) {
+        return false;
+      }
+      if (quickFilter === 'has_manual' && !(row.days || []).some((c) => c.has_manual_xot)) {
+        return false;
+      }
+      if (quickFilter === 'has_issue' && !(row.days || []).some((c) => c.status === 'forgot_scan' || c.is_irregular)) {
+        return false;
+      }
+      if (!q) return true;
+      const hay = normalizeSearchText(`${row.employee_code} ${row.full_name} ${row.department || ''}`);
+      if (hay.includes(q)) return true;
+      if (numericNeedle) {
+        const mealStr = String(Math.round(row.summary?.total_meal_allowance || 0));
+        const totalStr = String(Math.round((row.summary?.total_meal_allowance || 0) + (row.summary?.total_night_allowance || 0)));
+        return mealStr.includes(numericNeedle) || totalStr.includes(numericNeedle);
+      }
+      return false;
+    });
+  }, [s.rows, searchTerm, quickFilter]);
+
+  const totalMeal = filteredRows.reduce((sum, r) => sum + (r.summary?.total_meal_allowance || 0), 0);
+  const totalNight = filteredRows.reduce((sum, r) => sum + (r.summary?.total_night_allowance || 0), 0);
+  const totalMealsCount = filteredRows.reduce((sum, r) => sum + (r.summary?.total_meal_count || 0), 0);
 
   const handleExport = async () => {
     const hide = message.loading('Đang xuất file Excel...', 0);
@@ -784,7 +1100,8 @@ export default function MealAllowance() {
       document.body.appendChild(a);
       a.click();
       a.remove();
-      message.success('Xuất file thành công');
+      window.URL.revokeObjectURL(url);
+      message.success('Xuất file Excel thành công');
     } catch {
       message.error('Lỗi khi xuất file Excel');
     } finally {
@@ -792,172 +1109,226 @@ export default function MealAllowance() {
     }
   };
 
+  const openOtManagerModal = (tab) => {
+    setQuickTab(tab);
+    setOtTypeFilter('all');
+    if (tab === 'eligible') {
+      setSelectedRowKeys(
+        eligibleList.filter((r) => !excludedEmpIds.includes(r.employee_id)).map((r) => r.key)
+      );
+    } else {
+      setSelectedDeleteKeys([]);
+    }
+    setQuickModal(true);
+  };
+
+  const isPeriod1 =
+    dateRange[0]?.date() === 1 && dateRange[1]?.date() === 15 && dateRange[0]?.isSame(dateRange[1], 'month');
+  const isPeriod2 =
+    dateRange[0]?.date() === 16 && dateRange[1]?.isSame(dateRange[0]?.endOf('month'), 'day');
+  const isFullMonth =
+    dateRange[0]?.date() === 1 && dateRange[1]?.isSame(dateRange[0]?.endOf('month'), 'day');
+
   return (
-    <div className="ma-page">
-      {/* Title bar */}
-      <div className="emp-titlebar">
-        <div className="emp-titlebar-left">
-          <h2 className="emp-title">Tiền ăn &amp; Phụ cấp đêm</h2>
-          <div className="emp-stats">
-            <div className="emp-stat-chip">
+    <div className="hl-page">
+      <PageHeader
+        title="Tiền ăn & Phụ cấp ca đêm"
+        chips={
+          <>
+            <span className="emp-stat-chip">
               <CalendarOutlined style={{ fontSize: 10 }} />
               {dateRange[0]?.format('DD/MM')} – {dateRange[1]?.format('DD/MM/YYYY')}
-            </div>
-            <div className="emp-stat-chip">
-              <span className="emp-stat-dot emp-stat-dot--green" />
-              Tiền ăn <strong>{(totalMeal / 1000).toLocaleString('vi-VN')}k</strong>
-            </div>
-            {totalNight > 0 && (
-              <div className="emp-stat-chip">
-                <span className="emp-stat-dot emp-stat-dot--blue" />
-                PC Đêm <strong>{(totalNight / 1000).toLocaleString('vi-VN')}k</strong>
-              </div>
-            )}
-            <div className="emp-stat-chip" style={{ fontWeight: 700, color: '#276EF1' }}>
-              Tổng <strong>{((totalMeal + totalNight) / 1000).toLocaleString('vi-VN')}k đ</strong>
-            </div>
-          </div>
-        </div>
-        {!isWorker && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
-            <div style={{ display: 'flex', gap: 8 }}>
-              {user?.role === 'admin' && (
-                <Tooltip title="Cấu hình phụ cấp ca đêm">
-                  <Button icon={<SettingOutlined />} onClick={() => setNightModal(true)} />
-                </Tooltip>
-              )}
-              <Button icon={<DownloadOutlined />} type="primary"
-                style={{ background: '#276EF1', borderColor: '#276EF1', borderRadius: 7 }}
-                onClick={handleExport}>
-                Xuất Excel
-              </Button>
-            </div>
-            <div style={{ display: 'flex', gap: 6 }}>
+            </span>
+            <span className="emp-stat-chip">
+              Mức PC đêm: <strong>{nightAllowanceRate.toLocaleString('vi-VN')} đ</strong>
+            </span>
+          </>
+        }
+        extra={
+          !isWorker && (
+            <>
               <Button
-                size="small"
                 icon={<ThunderboltOutlined />}
-                onClick={() => { setQuickTab('eligible'); setSelectedRowKeys(eligibleList.map((r) => r.key)); setQuickModal(true); }}
-                style={{ background: eligibleList.length > 0 ? (isDark ? 'rgba(245,158,11,0.12)' : '#fff7ed') : (isDark ? 'rgba(255,255,255,0.04)' : '#f9fafb'), color: eligibleList.length > 0 ? (isDark ? '#fbbf24' : '#d97706') : '#9ca3af', border: `1px solid ${eligibleList.length > 0 ? (isDark ? 'rgba(251,191,36,0.35)' : '#fbbf24') : (isDark ? 'rgba(255,255,255,0.08)' : '#e5e7eb')}`, borderRadius: 6, fontSize: 12 }}
+                onClick={() => openOtManagerModal('eligible')}
+                type={eligibleList.length > 0 ? 'default' : 'default'}
+                style={
+                  eligibleList.length > 0
+                    ? { borderColor: 'var(--hl-orange)', color: 'var(--hl-orange)', background: 'var(--hl-orange-light)' }
+                    : undefined
+                }
               >
-                Thêm nhanh OT{eligibleList.length > 0 ? ` (${eligibleList.length})` : ''}
+                Quản lý OT{eligibleList.length > 0 ? ` (${eligibleList.length})` : ''}
               </Button>
               {addedOtList.length > 0 && (
                 <Button
-                  size="small"
                   icon={<CheckCircleOutlined />}
-                  onClick={() => { setQuickTab('added'); setSelectedDeleteKeys([]); setQuickModal(true); }}
-                  style={{ background: isDark ? 'rgba(34,197,94,0.10)' : '#f0fdf4', color: isDark ? '#4ade80' : '#16a34a', border: `1px solid ${isDark ? 'rgba(34,197,94,0.30)' : '#86efac'}`, borderRadius: 6, fontSize: 12 }}
+                  onClick={() => openOtManagerModal('added')}
+                  style={{ borderColor: 'var(--hl-green)', color: 'var(--hl-green)', background: 'var(--hl-green-light)' }}
                 >
                   Đã thêm ({addedOtList.length})
                 </Button>
               )}
               {irregularList.length > 0 && (
                 <Button
-                  size="small"
                   icon={<ExclamationCircleOutlined />}
-                  onClick={() => { setApprovalTab('pending'); setSelectedApprovalKeys(pendingIrregulars.map(r => r.key)); setApprovalModal(true); }}
-                  style={{
-                    background: pendingIrregulars.length > 0
-                      ? (isDark ? 'rgba(245,158,11,0.12)' : '#fef3c7')
-                      : (isDark ? 'rgba(34,197,94,0.10)' : '#f0fdf4'),
-                    color: pendingIrregulars.length > 0
-                      ? (isDark ? '#fbbf24' : '#92400e')
-                      : (isDark ? '#4ade80' : '#16a34a'),
-                    border: `1px solid ${pendingIrregulars.length > 0
-                      ? (isDark ? 'rgba(251,191,36,0.35)' : '#fcd34d')
-                      : (isDark ? 'rgba(34,197,94,0.30)' : '#86efac')}`,
-                    borderRadius: 6, fontSize: 12,
-                    animation: pendingIrregulars.length > 0 ? 'ma-irregular-pulse 2s ease-in-out infinite' : 'none',
+                  onClick={() => {
+                    setApprovalTab('pending');
+                    setApprovalSearch('');
+                    setSelectedApprovalKeys(pendingIrregulars.map((r) => r.key));
+                    setApprovalModal(true);
                   }}
+                  style={
+                    pendingIrregulars.length > 0
+                      ? { borderColor: 'var(--hl-red)', color: 'var(--hl-red)', background: 'var(--hl-red-light)' }
+                      : { borderColor: 'var(--hl-green)', color: 'var(--hl-green)', background: 'var(--hl-green-light)' }
+                  }
                 >
                   {pendingIrregulars.length > 0
-                    ? `Duyệt giờ bất thường (${pendingIrregulars.length})`
+                    ? `Duyệt giờ BT (${pendingIrregulars.length})`
                     : `Giờ BT đã duyệt (${approvedIrregulars.length})`}
                 </Button>
               )}
-            </div>
-          </div>
-        )}
-      </div>
+              {user?.role === 'admin' && (
+                <Tooltip title="Cấu hình mức phụ cấp ca đêm">
+                  <Button icon={<SettingOutlined />} onClick={() => setNightModal(true)} />
+                </Tooltip>
+              )}
+              <Button icon={<DownloadOutlined />} type="primary" onClick={handleExport}>
+                Xuất Excel
+              </Button>
+            </>
+          )
+        }
+      />
 
-      {/* Filter bar */}
-      <div className="emp-filterbar" style={{ flexWrap: 'wrap' }}>
+      <KpiGrid cols={4}>
+        <KpiCard
+          label="Tổng tiền ăn"
+          value={`${totalMeal.toLocaleString('vi-VN')} đ`}
+          sub={`${totalMealsCount.toLocaleString('vi-VN')} suất cơm`}
+          icon={<CoffeeOutlined />}
+          tone="green"
+        />
+        <KpiCard
+          label="Tổng phụ cấp ca đêm"
+          value={`${totalNight.toLocaleString('vi-VN')} đ`}
+          sub={`Mức ${nightAllowanceRate.toLocaleString('vi-VN')} đ/ca`}
+          icon={<MoonOutlined />}
+          tone="purple"
+        />
+        <KpiCard
+          label="Tổng thực chi kỳ này"
+          value={`${(totalMeal + totalNight).toLocaleString('vi-VN')} đ`}
+          sub={`${filteredRows.length} / ${rowStats.total} nhân sự`}
+          icon={<DollarCircleOutlined />}
+          tone="blue"
+        />
+        <KpiCard
+          label="Cần rà soát OT / Bất thường"
+          value={`${eligibleList.length + pendingIrregulars.length}`}
+          sub={`${eligibleList.length} ngày OT · ${pendingIrregulars.length} giờ bất thường`}
+          icon={<ThunderboltOutlined />}
+          tone={eligibleList.length + pendingIrregulars.length > 0 ? 'orange' : 'green'}
+          onClick={!isWorker ? () => openOtManagerModal('eligible') : undefined}
+        />
+      </KpiGrid>
+
+      <FilterToolbar
+        right={
+          !isWorker && (
+            <QuickFilterPills
+              value={quickFilter}
+              onChange={setQuickFilter}
+              options={[
+                { value: 'all', label: 'Tất cả', count: rowStats.total },
+                { value: 'has_ot_eligible', label: 'Có OT cần thêm', count: rowStats.withOtEligible },
+                { value: 'has_manual', label: 'Đã thêm OT', count: rowStats.withManual },
+                { value: 'has_issue', label: 'Bất thường / Quên quẹt', count: rowStats.withIssue },
+              ]}
+            />
+          )
+        }
+      >
         <Space.Compact>
-          <Button size="middle" onClick={() => {
-            const start = dayjs(monthKey).startOf('month');
-            const end = start.add(14, 'day');
-            setDateRange([start, end]);
-          }}>Đợt 1 (1-15)</Button>
-          <Button size="middle" onClick={() => {
-            const start = dayjs(monthKey).startOf('month').add(15, 'day');
-            const end = dayjs(monthKey).endOf('month');
-            setDateRange([start, end]);
-          }}>Đợt 2 (16-cuối)</Button>
+          <Button
+            type={isPeriod1 ? 'primary' : 'default'}
+            onClick={() => {
+              const start = dayjs(monthKey).startOf('month');
+              setDateRange([start, start.add(14, 'day')]);
+            }}
+          >
+            Đợt 1 (1–15)
+          </Button>
+          <Button
+            type={isPeriod2 ? 'primary' : 'default'}
+            onClick={() => {
+              const start = dayjs(monthKey).startOf('month').add(15, 'day');
+              setDateRange([start, dayjs(monthKey).endOf('month')]);
+            }}
+          >
+            Đợt 2 (16–cuối)
+          </Button>
+          <Button
+            type={isFullMonth ? 'primary' : 'default'}
+            onClick={() => {
+              const start = dayjs(monthKey).startOf('month');
+              setDateRange([start, dayjs(monthKey).endOf('month')]);
+            }}
+          >
+            Cả tháng
+          </Button>
         </Space.Compact>
 
         <RangePicker
           value={dateRange}
           onChange={(dates) => {
-            if (dates) { setDateRange(dates); setMonthKey(dates[0].format('YYYY-MM')); }
+            if (dates) {
+              setDateRange(dates);
+              setMonthKey(dates[0].format('YYYY-MM'));
+            }
           }}
           format="DD/MM/YYYY"
-          style={{ width: 230 }}
-          size="middle"
+          style={{ width: 224 }}
+          allowClear={false}
         />
 
         {!isWorker && (
           <Select
-            placeholder="Bộ phận"
+            placeholder="Tất cả bộ phận"
             allowClear
-            style={{ width: 150 }}
+            showSearch
+            style={{ width: 165 }}
             value={dept}
             onChange={setDept}
             options={departments.map((d) => ({ value: d, label: d }))}
-            suffixIcon={<TeamOutlined style={{ color: '#9ca3af' }} />}
-            size="middle"
+            suffixIcon={<TeamOutlined style={{ color: 'var(--text-muted)' }} />}
           />
         )}
 
         <Input
-          placeholder="Tìm mã NV, họ tên..."
+          placeholder="Tìm mã NV, họ tên, số tiền..."
           allowClear
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
-          prefix={<SearchOutlined style={{ color: '#9ca3af' }} />}
-          style={{ width: 210 }}
-          size="middle"
+          prefix={<SearchOutlined style={{ color: 'var(--text-muted)' }} />}
+          style={{ width: 220 }}
         />
-      </div>
 
-      {/* Summary cards */}
-      <div className="ma-summary">
-        <div className="ma-sum-card ma-sum-card--green">
-          <DollarCircleOutlined className="ma-sum-icon" />
-          <div>
-            <div className="ma-sum-label">TỔNG TIỀN ĂN</div>
-            <div className="ma-sum-value">{totalMeal.toLocaleString()} <span>đ</span></div>
-          </div>
-          <div className="ma-sum-bar"><div style={{ width: '70%' }} /></div>
-        </div>
-        <div className="ma-sum-card ma-sum-card--purple">
-          <MoonOutlined className="ma-sum-icon" />
-          <div>
-            <div className="ma-sum-label">TỔNG PC ĐÊM</div>
-            <div className="ma-sum-value">{totalNight.toLocaleString()} <span>đ</span></div>
-          </div>
-          <div className="ma-sum-bar"><div style={{ width: '40%' }} /></div>
-        </div>
-        <div className="ma-sum-card ma-sum-card--blue">
-          <DownloadOutlined className="ma-sum-icon" style={{ visibility: 'hidden' }} />
-          <div>
-            <div className="ma-sum-label">TỔNG CỘNG</div>
-            <div className="ma-sum-value">{(totalMeal + totalNight).toLocaleString()} <span>đ</span></div>
-          </div>
-          <div className="ma-sum-bar"><div style={{ width: '100%' }} /></div>
-        </div>
-      </div>
+        {(dept || searchTerm || quickFilter !== 'all') && (
+          <Button
+            size="small"
+            onClick={() => {
+              setDept(null);
+              setSearchTerm('');
+              setQuickFilter('all');
+            }}
+          >
+            Xóa lọc
+          </Button>
+        )}
+      </FilterToolbar>
 
-      {/* Table */}
+      {/* Main Meal Matrix Table */}
       <div className="ma-table-card">
         {isLoading ? (
           <div className="ma-loading"><Spin size="large" /></div>
@@ -974,7 +1345,10 @@ export default function MealAllowance() {
                     const isSun = dow === 'CN';
                     const isHol = cell?.is_holiday;
                     return (
-                      <th key={d.dateStr} className={`ma-th ma-th--day ${isSun ? 'ma-th--sun' : ''} ${isHol ? 'ma-th--hol' : ''}`}>
+                      <th
+                        key={d.dateStr}
+                        className={`ma-th ma-th--day ${isSun ? 'ma-th--sun' : ''} ${isHol ? 'ma-th--hol' : ''}`}
+                      >
                         <div className="ma-th-num">{d.day}</div>
                         <div className="ma-th-dow">{dow}</div>
                       </th>
@@ -990,61 +1364,64 @@ export default function MealAllowance() {
                   <tr key={row.employee_id} className={idx % 2 === 1 ? 'ma-row--alt' : ''}>
                     <td className="ma-td ma-td--s0 ma-td--code">{row.employee_code}</td>
                     <td className="ma-td ma-td--s1 ma-td--name">
-                      <div className="ma-name-cell" onClick={() => {
-                        const params = new URLSearchParams({
-                          month_key: monthKey,
-                          start_date: dateRange[0]?.format('YYYY-MM-DD'),
-                          end_date: dateRange[1]?.format('YYYY-MM-DD'),
-                          night_rate: nightAllowanceRate,
-                        });
-                        navigate(`/meal-allowance/${row.employee_id}?${params.toString()}`);
-                      }}>
+                      <div
+                        className="ma-name-cell"
+                        onClick={() => {
+                          const params = new URLSearchParams({
+                            month_key: monthKey,
+                            start_date: dateRange[0]?.format('YYYY-MM-DD'),
+                            end_date: dateRange[1]?.format('YYYY-MM-DD'),
+                            night_rate: nightAllowanceRate,
+                          });
+                          navigate(`/meal-allowance/${row.employee_id}?${params.toString()}`);
+                        }}
+                      >
                         <div className="ma-avatar">{(row.full_name || '?')[0].toUpperCase()}</div>
                         <span className="ma-name-text">{row.full_name}</span>
                       </div>
                     </td>
                     {days.map((d) => {
                       const cell = row.days?.find((c) => c.work_date === d.dateStr);
+                      const canEditCell =
+                        !isWorker &&
+                        cell &&
+                        cell.has_manual_xot &&
+                        (cell.night_allowance > 0 || (cell.manual_meal_count || 0) > 0);
                       return (
                         <td
                           key={d.dateStr}
                           className="ma-td ma-td--cell"
                           onDoubleClick={() => {
-                            if (!isWorker && cell) {
-                              const isManualNight = cell.has_manual_xot && cell.night_allowance > 0;
-                              const isManualMeal = cell.has_manual_xot && (cell.manual_meal_count || 0) > 0;
-                              if (isManualNight || isManualMeal) {
-                                handleCellDoubleClick(cell, row);
-                              }
-                            }
+                            if (canEditCell) openManualEdit(cell, row);
                           }}
                           style={{
-                            cursor: (!isWorker && cell && cell.has_manual_xot && (cell.night_allowance > 0 || (cell.manual_meal_count || 0) > 0))
-                              ? 'pointer'
-                              : 'default',
-                            backgroundColor: cell?.status === 'forgot_scan'
-                              ? (isDark ? 'rgba(239,68,68,0.08)' : 'rgba(254,226,226,0.55)')
-                              : undefined,
+                            cursor: canEditCell ? 'pointer' : 'default',
+                            backgroundColor:
+                              cell?.status === 'forgot_scan'
+                                ? isDark
+                                  ? 'rgba(251,113,133,0.10)'
+                                  : 'rgba(254,226,226,0.55)'
+                                : undefined,
                           }}
                         >
-                          {cell ? renderMealCell(cell, row.employee_id) : <span className="ma-cell-dot">·</span>}
+                          {cell ? renderMealCell(cell, row.employee_id, row.full_name) : <span className="ma-cell-dot">·</span>}
                         </td>
                       );
                     })}
                     <td className="ma-td ma-td--sum ma-td--blue">{row.summary?.total_meal_count || 0}</td>
                     <td className="ma-td ma-td--sum ma-td--purple">
                       {row.summary?.total_night_allowance > 0
-                        ? row.summary.total_night_allowance.toLocaleString()
+                        ? row.summary.total_night_allowance.toLocaleString('vi-VN')
                         : <span className="ma-cell-dot">–</span>}
                     </td>
                     <td className="ma-td ma-td--sum ma-td--green ma-td--total">
-                      {((row.summary?.total_meal_allowance || 0) + (row.summary?.total_night_allowance || 0)).toLocaleString()}
+                      {((row.summary?.total_meal_allowance || 0) + (row.summary?.total_night_allowance || 0)).toLocaleString('vi-VN')}
                     </td>
                   </tr>
                 ))}
                 {filteredRows.length === 0 && (
                   <tr>
-                    <td colSpan={3 + days.length} className="ma-empty">Không có dữ liệu</td>
+                    <td colSpan={3 + days.length} className="ma-empty">Không có dữ liệu phù hợp bộ lọc hiện tại</td>
                   </tr>
                 )}
               </tbody>
@@ -1054,52 +1431,68 @@ export default function MealAllowance() {
       </div>
 
       <div className="ma-footer-hint">
-        * Bảng hiển thị tiền ăn theo từng ngày. Click tên nhân viên để xem chi tiết.
+        * Click vào tên nhân viên để xem phiếu chi tiết tiền ăn &amp; chụp ảnh gửi Zalo · Double-click ô đã thêm OT thủ công để chỉnh sửa nhanh.
       </div>
 
-      {/* Quick OT bulk modal */}
+      {/* ═══════════════════════════════════════════════════════════════════════
+          MODAL QUẢN LÝ TĂNG CA — TÌM KIẾM, LỌC BỘ PHẬN, ẨN TẠM NV, SỬA/XÓA TRỰC TIẾP
+         ═══════════════════════════════════════════════════════════════════════ */}
       <Modal
         title={
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <ThunderboltOutlined style={{ color: '#d97706' }} />
-            <span>Quản lý tăng ca</span>
+            <ThunderboltOutlined style={{ color: 'var(--hl-orange)' }} />
+            <span>Quản lý tăng ca &amp; Phụ cấp đêm</span>
           </div>
         }
         open={quickModal}
         onCancel={() => setQuickModal(false)}
-        width={700}
+        width={980}
         centered
-        footer={quickTab === 'eligible' ? [
-          <Button key="cancel" onClick={() => setQuickModal(false)}>Hủy</Button>,
-          <Button key="submit" type="primary" loading={quickSaving}
-            disabled={selectedRowKeys.length === 0}
-            style={{ background: '#276EF1', borderColor: '#276EF1' }}
-            onClick={handleQuickOtSave}>
-            Áp dụng cho {selectedRowKeys.length} ngày đã chọn
-          </Button>,
-        ] : [
-          <Button key="cancel" onClick={() => setQuickModal(false)}>Đóng</Button>,
-          <Popconfirm
-            key="delete-confirm"
-            title={`Xóa ${selectedDeleteKeys.length} ngày tăng ca?`}
-            description="Hệ thống sẽ tự động tính toán lại tiền cơm cho các ngày này."
-            onConfirm={handleBulkDeleteOt}
-            okText="Xóa"
-            cancelText="Hủy"
-            okButtonProps={{ danger: true }}
-            disabled={selectedDeleteKeys.length === 0}
-          >
-            <Button key="delete" danger loading={quickDeleting}
-              disabled={selectedDeleteKeys.length === 0}
-              icon={<DeleteOutlined />}>
-              Xóa {selectedDeleteKeys.length} ngày đã chọn
-            </Button>
-          </Popconfirm>,
-        ]}
+        footer={
+          quickTab === 'eligible'
+            ? [
+                <Button key="cancel" onClick={() => setQuickModal(false)}>Đóng</Button>,
+                <Button
+                  key="submit"
+                  type="primary"
+                  loading={quickSaving}
+                  disabled={selectedRowKeys.length === 0}
+                  onClick={handleQuickOtSave}
+                >
+                  Áp dụng cho {selectedRowKeys.length} ngày đã chọn
+                </Button>,
+              ]
+            : [
+                <Button key="cancel" onClick={() => setQuickModal(false)}>Đóng</Button>,
+                <Popconfirm
+                  key="delete-confirm"
+                  title={`Xóa ${selectedDeleteKeys.length} ngày tăng ca đã chọn?`}
+                  description="Hệ thống sẽ tự động tính toán lại tiền cơm cho các ngày này."
+                  onConfirm={handleBulkDeleteOt}
+                  okText="Xóa"
+                  cancelText="Hủy"
+                  okButtonProps={{ danger: true }}
+                  disabled={selectedDeleteKeys.length === 0}
+                >
+                  <Button
+                    key="delete"
+                    danger
+                    loading={quickDeleting}
+                    disabled={selectedDeleteKeys.length === 0}
+                    icon={<DeleteOutlined />}
+                  >
+                    Xóa {selectedDeleteKeys.length} ngày đã chọn
+                  </Button>
+                </Popconfirm>,
+              ]
+        }
       >
         <Segmented
           value={quickTab}
-          onChange={(val) => setQuickTab(val)}
+          onChange={(val) => {
+            setQuickTab(val);
+            setOtTypeFilter('all');
+          }}
           options={[
             { value: 'eligible', label: `Cần thêm (${eligibleList.length})`, icon: <ThunderboltOutlined /> },
             { value: 'added', label: `Đã thêm (${addedOtList.length})`, icon: <CheckCircleOutlined /> },
@@ -1108,97 +1501,217 @@ export default function MealAllowance() {
           style={{ marginBottom: 12 }}
         />
 
+        {/* Bộ lọc thông minh cho cả 2 tab */}
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 8,
+            alignItems: 'center',
+            padding: '10px 12px',
+            marginBottom: 10,
+            borderRadius: 8,
+            background: 'var(--bg-subtle)',
+            border: '1px solid var(--border-color)',
+          }}
+        >
+          <Input
+            placeholder="Tìm mã NV, họ tên, bộ phận, ngày..."
+            prefix={<SearchOutlined style={{ color: 'var(--text-muted)' }} />}
+            value={otSearch}
+            onChange={(e) => setOtSearch(e.target.value)}
+            allowClear
+            style={{ width: 240 }}
+          />
+          <Select
+            placeholder="Lọc theo bộ phận"
+            allowClear
+            showSearch
+            value={otDeptFilter}
+            onChange={setOtDeptFilter}
+            style={{ width: 170 }}
+            options={modalDepartments.map((d) => ({ value: d, label: d }))}
+          />
+          <Select
+            placeholder="Lọc theo ca"
+            allowClear
+            value={otShiftFilter}
+            onChange={setOtShiftFilter}
+            style={{ width: 125 }}
+            options={uniqueShiftCodes.map((c) => ({ value: c, label: `Ca ${c}` }))}
+          />
+          <Select
+            value={otTypeFilter}
+            onChange={setOtTypeFilter}
+            style={{ width: 180 }}
+            options={
+              quickTab === 'eligible'
+                ? [
+                    { value: 'all', label: 'Tất cả loại OT' },
+                    { value: 'day18', label: 'OT từ 18h (≥17h46)' },
+                    { value: 'night23', label: 'OT sau 23h (+PC đêm)' },
+                    { value: 'xnu_double', label: '2 ca liên tục (XNU)' },
+                  ]
+                : [
+                    { value: 'all', label: 'Tất cả đã thêm' },
+                    { value: 'has_night', label: 'Có phụ cấp ca đêm' },
+                    { value: 'no_night', label: 'Chỉ có bữa ăn OT' },
+                  ]
+            }
+          />
+          {(otSearch || otDeptFilter || otShiftFilter || otTypeFilter !== 'all') && (
+            <Button
+              size="small"
+              onClick={() => {
+                setOtSearch('');
+                setOtDeptFilter(null);
+                setOtShiftFilter(null);
+                setOtTypeFilter('all');
+              }}
+            >
+              Xóa bộ lọc
+            </Button>
+          )}
+        </div>
+
+        {/* Thanh hiện nhân viên xuất hiện nhiều nhất → 1 click lọc hoặc ẩn tạm */}
+        {frequentEmployees.length > 0 && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 8, fontSize: 12 }}>
+            <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>
+              <FilterOutlined style={{ marginRight: 4 }} />
+              Xuất hiện nhiều:
+            </span>
+            {frequentEmployees.map((emp) => (
+              <Tag
+                key={emp.employee_id}
+                style={{
+                  margin: 0,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '2px 8px',
+                  cursor: 'pointer',
+                }}
+              >
+                <span
+                  title="Bấm để lọc chỉ xem nhân viên này"
+                  onClick={() => setOtSearch(emp.full_name)}
+                >
+                  {emp.full_name} <b>({emp.count})</b>
+                </span>
+                <Tooltip title={`Ẩn tạm tất cả ${emp.count} ngày của ${emp.full_name}`}>
+                  <EyeInvisibleOutlined
+                    style={{ color: 'var(--hl-orange)', cursor: 'pointer' }}
+                    onClick={() => toggleExcludeEmployee(emp.employee_id)}
+                  />
+                </Tooltip>
+              </Tag>
+            ))}
+          </div>
+        )}
+
+        {/* Thanh nhân viên đang bị tạm ẩn (1 click khôi phục) */}
+        {excludedEmpIds.length > 0 && (
+          <div className="hl-excluded-bar">
+            <EyeInvisibleOutlined style={{ color: 'var(--hl-orange)' }} />
+            <strong>Đang tạm ẩn {excludedEmpIds.length} NV:</strong>
+            {excludedEmpIds.map((empId) => {
+              const info =
+                eligibleList.find((x) => x.employee_id === empId) ||
+                addedOtList.find((x) => x.employee_id === empId);
+              return (
+                <Tag
+                  key={empId}
+                  closable
+                  onClose={() => toggleExcludeEmployee(empId)}
+                  color="warning"
+                  style={{ margin: 0 }}
+                >
+                  {info ? `${info.full_name} (#${info.employee_code})` : `NV #${empId}`}
+                </Tag>
+              );
+            })}
+            <Button
+              size="small"
+              type="link"
+              icon={<EyeOutlined />}
+              onClick={() => setExcludedEmpIds([])}
+              style={{ padding: '0 4px', fontWeight: 600 }}
+            >
+              Hiện lại tất cả
+            </Button>
+          </div>
+        )}
+
         {quickTab === 'eligible' ? (
           <>
-            <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 12 }}>
-              <Tag color="orange">OT từ 18h (≥ 17h46)</Tag> → thêm 1 bữa ăn &nbsp;|&nbsp;
-              <Tag color="blue">OT sau 23h</Tag> → thêm 1 bữa + PC ca đêm ({nightAllowanceRate.toLocaleString()}đ)
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 6 }}>
+              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                Hiển thị <b>{filteredEligibleList.length}</b> / {eligibleList.length} ngày · Bấm biểu tượng <EyeInvisibleOutlined /> trên dòng để tạm ẩn nhân viên hay lặp.
+              </span>
+              <Space size={6}>
+                <Button
+                  size="small"
+                  onClick={() => {
+                    const visibleKeys = filteredEligibleList.map((r) => r.key);
+                    setSelectedRowKeys((prev) => Array.from(new Set([...prev, ...visibleKeys])));
+                  }}
+                  disabled={filteredEligibleList.length === 0}
+                >
+                  Chọn hết đang lọc ({filteredEligibleList.length})
+                </Button>
+                <Button
+                  size="small"
+                  onClick={() => {
+                    const visibleSet = new Set(filteredEligibleList.map((r) => r.key));
+                    setSelectedRowKeys((prev) => prev.filter((k) => !visibleSet.has(k)));
+                  }}
+                  disabled={selectedRowKeys.length === 0}
+                >
+                  Bỏ chọn đang lọc
+                </Button>
+              </Space>
             </div>
-            {eligibleList.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '40px 0', color: '#9ca3af', fontSize: 13 }}>
-                Không có ngày OT nào cần xử lý trong khoảng thời gian này.<br />
-                <span style={{ fontSize: 11 }}>Ô cam / xanh trên bảng mới xuất hiện ở đây.</span>
+            {filteredEligibleList.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '36px 0', color: 'var(--text-muted)', fontSize: 13 }}>
+                Không có ngày tăng ca nào phù hợp bộ lọc hiện tại.
               </div>
             ) : (
               <AntTable
-                dataSource={eligibleList}
+                dataSource={filteredEligibleList}
                 columns={quickOtColumns}
-                rowSelection={{ selectedRowKeys, onChange: setSelectedRowKeys }}
+                rowSelection={{
+                  selectedRowKeys,
+                  onChange: setSelectedRowKeys,
+                  preserveSelectedRowKeys: true,
+                }}
                 size="small"
-                pagination={false}
-                scroll={{ y: 380 }}
+                pagination={{ pageSize: 50, showSizeChanger: true, showTotal: (t) => `${t} ngày` }}
+                scroll={{ x: 780, y: 360 }}
               />
             )}
           </>
         ) : (
           <>
-            <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 12 }}>
-              Danh sách các ngày đã thêm tăng ca thủ công. Chọn để xóa nếu muốn hệ thống tính tự động lại.
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>
+              Hiển thị <b>{filteredAddedOtList.length}</b> / {addedOtList.length} ngày đã thêm thủ công. Bạn có thể bấm <b>Sửa</b> hoặc <b>Xóa</b> trực tiếp từng dòng ngay tại đây.
             </div>
-            {addedOtList.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '40px 0', color: '#9ca3af', fontSize: 13 }}>
-                Chưa có ngày tăng ca thủ công nào.
+            {filteredAddedOtList.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '36px 0', color: 'var(--text-muted)', fontSize: 13 }}>
+                Chưa có ngày tăng ca thủ công nào phù hợp bộ lọc.
               </div>
             ) : (
               <AntTable
-                dataSource={addedOtList}
-                columns={[
-                  {
-                    title: 'Họ tên',
-                    dataIndex: 'full_name',
-                    render: (v, r) => (
-                      <div>
-                        <div style={{ fontWeight: 600, fontSize: 13 }}>{v}</div>
-                        <div style={{ fontSize: 11, color: '#9ca3af' }}>{r.employee_code}</div>
-                      </div>
-                    ),
-                  },
-                  {
-                    title: 'Ca',
-                    key: 'shift',
-                    width: 55,
-                    render: (_, r) => <Tag style={{ fontSize: 10, margin: 0 }}>{r.cell.shift_code || '–'}</Tag>,
-                    sorter: (a, b) => {
-                      const codeA = a.cell.shift_code || '';
-                      const codeB = b.cell.shift_code || '';
-                      return codeA.localeCompare(codeB);
-                    },
-                    filters: uniqueShiftCodes,
-                    onFilter: (value, record) => record.cell.shift_code === value,
-                  },
-                  {
-                    title: 'Ngày',
-                    key: 'date',
-                    width: 75,
-                    render: (_, r) => dayjs(r.cell.work_date).format('DD/MM'),
-                  },
-                  {
-                    title: 'Bữa OT',
-                    key: 'meals',
-                    width: 65,
-                    render: (_, r) => <span style={{ fontWeight: 600, color: '#d97706' }}>{r.cell.manual_meal_count || 0}</span>,
-                  },
-                  {
-                    title: 'PC Đêm',
-                    key: 'night',
-                    width: 80,
-                    render: (_, r) => r.has_night
-                      ? <Tag color="blue" style={{ fontSize: 11 }}>Có</Tag>
-                      : <span style={{ color: '#d1d5db', fontSize: 11 }}>Không</span>,
-                  },
-                  {
-                    title: 'Giờ ra OT',
-                    key: 'ot_end',
-                    width: 80,
-                    render: (_, r) => r.cell.manual_ot_end_time
-                      ? <b style={{ color: r.has_night ? '#1d4ed8' : '#d97706' }}>{r.cell.manual_ot_end_time}</b>
-                      : <span style={{ color: '#d1d5db' }}>–</span>,
-                  },
-                ]}
-                rowSelection={{ selectedRowKeys: selectedDeleteKeys, onChange: setSelectedDeleteKeys }}
+                dataSource={filteredAddedOtList}
+                columns={addedOtColumns}
+                rowSelection={{
+                  selectedRowKeys: selectedDeleteKeys,
+                  onChange: setSelectedDeleteKeys,
+                  preserveSelectedRowKeys: true,
+                }}
                 size="small"
-                pagination={false}
-                scroll={{ y: 380 }}
+                pagination={{ pageSize: 50, showSizeChanger: true, showTotal: (t) => `${t} ngày` }}
+                scroll={{ x: 780, y: 360 }}
               />
             )}
           </>
@@ -1207,7 +1720,7 @@ export default function MealAllowance() {
 
       {/* Night OT action modal */}
       <Modal
-        title={<><MoonOutlined style={{ color: '#1d4ed8', marginRight: 8 }} />Xử lý tăng ca qua 23h</>}
+        title={<><MoonOutlined style={{ color: 'var(--brand-primary)', marginRight: 8 }} />Xử lý tăng ca qua 23h</>}
         open={!!nightOtTarget}
         onCancel={() => setNightOtTarget(null)}
         footer={[
@@ -1215,37 +1728,31 @@ export default function MealAllowance() {
           <Button key="meal" loading={nightOtSaving} onClick={() => handleNightOtSave(false)}>
             Chỉ thêm bữa ăn
           </Button>,
-          <Button key="meal-pccd" type="primary" loading={nightOtSaving}
-            style={{ background: '#1d4ed8', borderColor: '#1d4ed8' }}
-            onClick={() => handleNightOtSave(true)}>
+          <Button key="meal-pccd" type="primary" loading={nightOtSaving} onClick={() => handleNightOtSave(true)}>
             Thêm bữa + PC đêm
           </Button>,
         ]}
         centered
-        width={400}
+        width={420}
       >
         {nightOtTarget && (
-          <div style={{ padding: '8px 0' }}>
-            <div style={{ marginBottom: 12 }}>
-              <span style={{ color: '#6b7280', fontSize: 13 }}>Nhân viên: </span>
-              <b>{nightOtTarget.employeeId}</b>
-              &nbsp;—&nbsp;
-              <span style={{ color: '#6b7280', fontSize: 13 }}>Ngày: </span>
+          <div style={{ padding: '6px 0' }}>
+            <div style={{ marginBottom: 10 }}>
+              <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>Nhân viên: </span>
+              <b>{nightOtTarget.employeeName || `#${nightOtTarget.employeeId}`}</b>
+              {' — '}
+              <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>Ngày: </span>
               <b>{dayjs(nightOtTarget.cell.work_date).format('DD/MM/YYYY')}</b>
             </div>
             <div style={{ marginBottom: 12 }}>
-              <span style={{ color: '#6b7280', fontSize: 13 }}>Giờ ra: </span>
-              <b style={{ color: '#1d4ed8' }}>
+              <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>Giờ ra: </span>
+              <b style={{ color: 'var(--brand-primary)' }}>
                 {nightOtTarget.cell.check_out ? dayjs(nightOtTarget.cell.check_out).format('HH:mm') : '--'}
               </b>
             </div>
-            <div style={{ background: isDark ? 'rgba(59,130,246,0.10)' : '#eff6ff', borderRadius: 8, padding: '10px 14px', fontSize: 13 }}>
-              <div style={{ marginBottom: 6 }}>
-                <b>Chỉ thêm bữa ăn</b> — cộng 1 suất ăn tăng ca (35k), không thêm PC đêm.
-              </div>
-              <div>
-                <b>Thêm bữa + PC đêm</b> — cộng 1 suất ăn tăng ca và phụ cấp ca đêm ({nightAllowanceRate.toLocaleString()}đ).
-              </div>
+            <div className="hl-notice-bar hl-notice-bar--info" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
+              <div><b>Chỉ thêm bữa ăn</b> — cộng 1 suất ăn tăng ca (35k), không cộng PC đêm.</div>
+              <div><b>Thêm bữa + PC đêm</b> — cộng 1 suất ăn tăng ca và phụ cấp ca đêm ({nightAllowanceRate.toLocaleString('vi-VN')}đ).</div>
             </div>
           </div>
         )}
@@ -1253,25 +1760,29 @@ export default function MealAllowance() {
 
       {/* Night allowance modal */}
       <Modal
-        title={<><MoonOutlined style={{ color: '#7c3aed', marginRight: 8 }} />Cấu hình phụ cấp ca đêm</>}
+        title={<><MoonOutlined style={{ color: 'var(--hl-purple)', marginRight: 8 }} />Cấu hình phụ cấp ca đêm</>}
         open={nightModal}
         onCancel={() => setNightModal(false)}
         footer={null}
         centered
         width={400}
       >
-        <Form layout="vertical" initialValues={{ rate: nightAllowanceRate }}
+        <Form
+          layout="vertical"
+          initialValues={{ rate: nightAllowanceRate }}
           onFinish={(v) => handleSaveNightAllowance(v.rate)}
-          style={{ marginTop: 16 }}>
+          style={{ marginTop: 14 }}
+        >
           <Form.Item name="rate" label="Số tiền phụ cấp cho 1 ca đêm (VND)">
             <InputNumber
-              style={{ width: '100%' }} min={0} step={1000}
+              style={{ width: '100%' }}
+              min={0}
+              step={1000}
               formatter={(v) => `${v}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
               parser={(v) => v.replace(/\$\s?|(,*)/g, '')}
             />
           </Form.Item>
-          <Button type="primary" htmlType="submit" block size="large"
-            style={{ background: '#276EF1', borderColor: '#276EF1', borderRadius: 8 }}>
+          <Button type="primary" htmlType="submit" block size="large">
             Lưu cấu hình
           </Button>
         </Form>
@@ -1281,8 +1792,8 @@ export default function MealAllowance() {
       <Modal
         title={
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <DollarCircleOutlined style={{ color: '#276EF1' }} />
-            <span>Chỉnh sửa Tăng ca Thủ công</span>
+            <EditOutlined style={{ color: 'var(--brand-primary)' }} />
+            <span>Chỉnh sửa tăng ca thủ công</span>
           </div>
         }
         open={editManualModal}
@@ -1295,7 +1806,7 @@ export default function MealAllowance() {
             <Popconfirm
               key="delete-confirm"
               title="Xóa tăng ca thủ công?"
-              description="Hệ thống sẽ tự động tính toán lại công và tiền cơm dựa trên chấm công thực tế của ngày này."
+              description="Hệ thống sẽ tự động tính toán lại công và tiền cơm dựa trên chấm công thực tế."
               onConfirm={handleDeleteManualOverride}
               okText="Xóa"
               cancelText="Hủy"
@@ -1307,64 +1818,68 @@ export default function MealAllowance() {
             </Popconfirm>
           ),
           <Button key="cancel" onClick={() => { setEditManualModal(false); setEditManualTarget(null); }}>Hủy</Button>,
-          <Button key="submit" type="primary" loading={editManualSaving}
-            style={{ background: '#276EF1', borderColor: '#276EF1' }}
-            onClick={handleSaveManualOverride}>
-            Lưu
+          <Button key="submit" type="primary" loading={editManualSaving} onClick={handleSaveManualOverride}>
+            Lưu thay đổi
           </Button>,
         ].filter(Boolean)}
         centered
-        width={420}
+        width={430}
       >
         {editManualTarget && (
-          <div style={{ padding: '12px 0' }}>
-            <div style={{ background: isDark ? 'rgba(255,255,255,0.04)' : '#f9fafb', borderRadius: 8, padding: '12px', marginBottom: 16, border: `1px solid ${isDark ? 'rgba(255,255,255,0.06)' : '#f3f4f6'}` }}>
+          <div style={{ padding: '6px 0' }}>
+            <div
+              style={{
+                background: 'var(--bg-subtle)',
+                borderRadius: 8,
+                padding: 12,
+                marginBottom: 14,
+                border: '1px solid var(--border-color)',
+              }}
+            >
               <div style={{ marginBottom: 6 }}>
-                <span style={{ color: isDark ? '#94a3b8' : '#6b7280', fontSize: 13 }}>Nhân viên: </span>
-                <strong style={{ color: isDark ? '#e2e8f0' : '#1f2937' }}>[{editManualTarget.row.employee_code}] {editManualTarget.row.full_name}</strong>
+                <span style={{ color: 'var(--text-muted)', fontSize: 12.5 }}>Nhân viên: </span>
+                <strong style={{ color: 'var(--text-main)' }}>
+                  [{editManualTarget.row.employee_code}] {editManualTarget.row.full_name}
+                </strong>
               </div>
               <div style={{ marginBottom: 6 }}>
-                <span style={{ color: isDark ? '#94a3b8' : '#6b7280', fontSize: 13 }}>Ngày làm việc: </span>
-                <strong style={{ color: isDark ? '#e2e8f0' : '#1f2937' }}>{dayjs(editManualTarget.cell.work_date).format('DD/MM/YYYY')} ({editManualTarget.cell.dow})</strong>
+                <span style={{ color: 'var(--text-muted)', fontSize: 12.5 }}>Ngày làm việc: </span>
+                <strong style={{ color: 'var(--text-main)' }}>
+                  {dayjs(editManualTarget.cell.work_date).format('DD/MM/YYYY')} ({editManualTarget.cell.dow})
+                </strong>
               </div>
               <div>
-                <span style={{ color: '#6b7280', fontSize: 13 }}>Trạng thái hiện tại: </span>
-                {editManualTarget.cell.has_manual_xot ? (
-                  <Tag color="purple" style={{ fontWeight: 600 }}>Tăng ca thủ công</Tag>
-                ) : (
-                  <Tag color="default">Tính toán tự động</Tag>
-                )}
+                <span style={{ color: 'var(--text-muted)', fontSize: 12.5 }}>Trạng thái: </span>
+                {editManualTarget.cell.has_manual_xot
+                  ? <Tag color="purple">Tăng ca thủ công</Tag>
+                  : <Tag>Tính toán tự động</Tag>}
               </div>
             </div>
 
             <Form layout="vertical">
-              <Form.Item label="Số bữa ăn tăng ca (Meal count)">
+              <Form.Item label="Số bữa ăn tăng ca">
                 <InputNumber
                   min={0}
                   max={5}
                   value={editManualMealCount}
-                  onChange={setEditManualMealCount}
+                  onChange={(v) => setEditManualMealCount(v ?? 0)}
                   style={{ width: '100%' }}
                 />
               </Form.Item>
 
-              <Form.Item label="Cung cấp Phụ cấp ca đêm (PCCD)?">
-                <Space direction="vertical" style={{ width: '100%' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <Select
-                      value={editManualWithNight ? 'yes' : 'no'}
-                      onChange={(val) => setEditManualWithNight(val === 'yes')}
-                      style={{ width: '100%' }}
-                      options={[
-                        { value: 'no', label: 'Không có phụ cấp ca đêm (0đ)' },
-                        { value: 'yes', label: `Có phụ cấp ca đêm (+${nightAllowanceRate.toLocaleString()}đ)` },
-                      ]}
-                    />
-                  </div>
-                  <span style={{ color: '#9ca3af', fontSize: 11 }}>
-                    * Khi bật phụ cấp ca đêm, hệ thống tự động gán giờ ra OT là 23:30 để cộng tiền phụ cấp đêm.
-                  </span>
-                </Space>
+              <Form.Item label="Phụ cấp ca đêm (PCCD)">
+                <Select
+                  value={editManualWithNight ? 'yes' : 'no'}
+                  onChange={(val) => setEditManualWithNight(val === 'yes')}
+                  style={{ width: '100%' }}
+                  options={[
+                    { value: 'no', label: 'Không có phụ cấp ca đêm (0 đ)' },
+                    { value: 'yes', label: `Có phụ cấp ca đêm (+${nightAllowanceRate.toLocaleString('vi-VN')} đ)` },
+                  ]}
+                />
+                <div style={{ color: 'var(--text-muted)', fontSize: 11.5, marginTop: 6 }}>
+                  * Khi bật phụ cấp ca đêm, hệ thống tự gán giờ ra OT 23:30 để cộng tiền PC đêm.
+                </div>
               </Form.Item>
             </Form>
           </div>
@@ -1375,46 +1890,55 @@ export default function MealAllowance() {
       <Modal
         title={
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <ExclamationCircleOutlined style={{ color: '#d97706' }} />
+            <ExclamationCircleOutlined style={{ color: 'var(--hl-orange)' }} />
             <span>Duyệt giờ làm bất thường</span>
           </div>
         }
         open={approvalModal}
         onCancel={() => setApprovalModal(false)}
-        width={750}
+        width={800}
         centered
-        footer={approvalTab === 'pending' ? [
-          <Button key="cancel" onClick={() => setApprovalModal(false)}>Hủy</Button>,
-          <Popconfirm
-            key="reject-confirm"
-            title={`Từ chối ${selectedApprovalKeys.length} ngày?`}
-            description="Nhân viên sẽ không được tính tiền ăn cho các ngày này."
-            onConfirm={handleRejectIrregular}
-            okText="Từ chối"
-            cancelText="Hủy"
-            okButtonProps={{ danger: true }}
-            disabled={selectedApprovalKeys.length === 0}
-          >
-            <Button key="reject" danger loading={approvalSaving}
-              disabled={selectedApprovalKeys.length === 0}
-              icon={<DeleteOutlined />}>
-              Từ chối ({selectedApprovalKeys.length})
-            </Button>
-          </Popconfirm>,
-          <Button key="approve" type="primary" loading={approvalSaving}
-            disabled={selectedApprovalKeys.length === 0}
-            style={{ background: '#16a34a', borderColor: '#16a34a' }}
-            icon={<CheckCircleOutlined />}
-            onClick={handleApproveIrregular}>
-            Duyệt ({selectedApprovalKeys.length})
-          </Button>,
-        ] : [
-          <Button key="cancel" onClick={() => setApprovalModal(false)}>Đóng</Button>,
-        ]}
+        footer={
+          approvalTab === 'pending'
+            ? [
+                <Button key="cancel" onClick={() => setApprovalModal(false)}>Đóng</Button>,
+                <Popconfirm
+                  key="reject-confirm"
+                  title={`Từ chối ${selectedApprovalKeys.length} ngày?`}
+                  description="Nhân viên sẽ không được tính tiền ăn cho các ngày này."
+                  onConfirm={handleRejectIrregular}
+                  okText="Từ chối"
+                  cancelText="Hủy"
+                  okButtonProps={{ danger: true }}
+                  disabled={selectedApprovalKeys.length === 0}
+                >
+                  <Button
+                    key="reject"
+                    danger
+                    loading={approvalSaving}
+                    disabled={selectedApprovalKeys.length === 0}
+                    icon={<DeleteOutlined />}
+                  >
+                    Từ chối ({selectedApprovalKeys.length})
+                  </Button>
+                </Popconfirm>,
+                <Button
+                  key="approve"
+                  type="primary"
+                  loading={approvalSaving}
+                  disabled={selectedApprovalKeys.length === 0}
+                  icon={<CheckCircleOutlined />}
+                  onClick={handleApproveIrregular}
+                >
+                  Duyệt ({selectedApprovalKeys.length})
+                </Button>,
+              ]
+            : [<Button key="cancel" onClick={() => setApprovalModal(false)}>Đóng</Button>]
+        }
       >
         <Segmented
           value={approvalTab}
-          onChange={(val) => setApprovalTab(val)}
+          onChange={setApprovalTab}
           options={[
             { value: 'pending', label: `Chờ duyệt (${pendingIrregulars.length})`, icon: <ClockCircleOutlined /> },
             { value: 'approved', label: `Đã duyệt (${approvedIrregulars.length})`, icon: <CheckCircleOutlined /> },
@@ -1423,179 +1947,124 @@ export default function MealAllowance() {
           style={{ marginBottom: 12 }}
         />
 
+        <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+          <Input
+            placeholder="Tìm mã NV, họ tên, bộ phận..."
+            prefix={<SearchOutlined style={{ color: 'var(--text-muted)' }} />}
+            value={approvalSearch}
+            onChange={(e) => setApprovalSearch(e.target.value)}
+            allowClear
+            style={{ width: 240 }}
+          />
+          {approvalTab === 'pending' && (
+            <Input
+              placeholder="Lý do duyệt / từ chối (VD: Hết hàng, sếp cho về sớm...)"
+              value={approvalReason}
+              onChange={(e) => setApprovalReason(e.target.value)}
+              style={{ flex: 1, minWidth: 220 }}
+            />
+          )}
+        </div>
+
         {approvalTab === 'pending' ? (
-          <>
-            <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 8 }}>
-              Các ngày nhân viên chấm công nhưng <b>giờ làm dưới 6 tiếng</b>. Mặc định không tính tiền ăn.
-              <br />Duyệt nếu sếp cho về sớm (hết hàng, lý do khác).
+          filteredPendingIrregulars.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '36px 0', color: 'var(--text-muted)', fontSize: 13 }}>
+              Không có ngày bất thường nào cần duyệt.
             </div>
-            <div style={{ marginBottom: 12 }}>
-              <Input
-                placeholder="Lý do duyệt (VD: Hết hàng, sếp cho về sớm...)"
-                value={approvalReason}
-                onChange={(e) => setApprovalReason(e.target.value)}
-                size="small"
-                style={{ borderRadius: 6 }}
-              />
-            </div>
-            {pendingIrregulars.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '40px 0', color: '#9ca3af', fontSize: 13 }}>
-                Không có ngày bất thường nào cần duyệt.
-              </div>
-            ) : (
-              <AntTable
-                dataSource={pendingIrregulars}
-                columns={[
-                  {
-                    title: 'Họ tên',
-                    dataIndex: 'full_name',
-                    render: (v, r) => (
-                      <div>
-                        <div style={{ fontWeight: 600, fontSize: 13 }}>{v}</div>
-                        <div style={{ fontSize: 11, color: '#9ca3af' }}>{r.employee_code}</div>
-                      </div>
-                    ),
+          ) : (
+            <AntTable
+              dataSource={filteredPendingIrregulars}
+              columns={[
+                {
+                  title: 'Họ tên',
+                  dataIndex: 'full_name',
+                  render: (v, r) => (
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: 12.5 }}>{v}</div>
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>#{r.employee_code} {r.department ? `· ${r.department}` : ''}</div>
+                    </div>
+                  ),
+                },
+                { title: 'Ca', key: 'shift', width: 62, render: (_, r) => <Tag style={{ margin: 0 }}>{r.cell.shift_code || '–'}</Tag> },
+                { title: 'Ngày', key: 'date', width: 78, render: (_, r) => dayjs(r.cell.work_date).format('DD/MM') },
+                { title: 'Vào', key: 'checkin', width: 64, render: (_, r) => r.cell.check_in ? <b style={{ color: 'var(--hl-green)' }}>{dayjs(r.cell.check_in).format('HH:mm')}</b> : '–' },
+                { title: 'Ra', key: 'checkout', width: 64, render: (_, r) => r.cell.check_out ? <b style={{ color: 'var(--hl-red)' }}>{dayjs(r.cell.check_out).format('HH:mm')}</b> : '–' },
+                {
+                  title: 'Giờ làm',
+                  key: 'hours',
+                  width: 72,
+                  render: (_, r) => {
+                    const hours = r.cell.actual_hours || 0;
+                    return <span style={{ fontWeight: 700, color: hours < 6 ? 'var(--hl-red)' : 'var(--hl-green)' }}>{hours.toFixed(1)}h</span>;
                   },
-                  {
-                    title: 'Ca',
-                    key: 'shift',
-                    width: 55,
-                    render: (_, r) => <Tag style={{ fontSize: 10, margin: 0 }}>{r.cell.shift_code || '–'}</Tag>,
-                  },
-                  {
-                    title: 'Ngày',
-                    key: 'date',
-                    width: 75,
-                    render: (_, r) => dayjs(r.cell.work_date).format('DD/MM'),
-                  },
-                  {
-                    title: 'Vào',
-                    key: 'checkin',
-                    width: 60,
-                    render: (_, r) => r.cell.check_in
-                      ? <b style={{ color: '#059669' }}>{dayjs(r.cell.check_in).format('HH:mm')}</b>
-                      : <span style={{ color: '#d1d5db' }}>–</span>,
-                  },
-                  {
-                    title: 'Ra',
-                    key: 'checkout',
-                    width: 60,
-                    render: (_, r) => r.cell.check_out
-                      ? <b style={{ color: '#dc2626' }}>{dayjs(r.cell.check_out).format('HH:mm')}</b>
-                      : <span style={{ color: '#d1d5db' }}>–</span>,
-                  },
-                  {
-                    title: 'Giờ làm',
-                    key: 'hours',
-                    width: 70,
-                    render: (_, r) => {
-                      const hours = r.cell.actual_hours || 0;
-                      return <span style={{ fontWeight: 600, color: hours < 6 ? '#dc2626' : '#059669' }}>{hours.toFixed(1)}h</span>;
-                    },
-                  },
-                  {
-                    title: 'Trạng thái',
-                    key: 'status',
-                    width: 90,
-                    render: () => <Tag color="warning" style={{ fontSize: 10 }}>Chờ duyệt</Tag>,
-                  },
-                ]}
-                rowSelection={{ selectedRowKeys: selectedApprovalKeys, onChange: setSelectedApprovalKeys }}
-                size="small"
-                pagination={false}
-                scroll={{ y: 350 }}
-              />
-            )}
-          </>
+                },
+                { title: 'Trạng thái', key: 'status', width: 92, render: () => <Tag color="warning">Chờ duyệt</Tag> },
+              ]}
+              rowSelection={{
+                selectedRowKeys: selectedApprovalKeys,
+                onChange: setSelectedApprovalKeys,
+                preserveSelectedRowKeys: true,
+              }}
+              size="small"
+              pagination={false}
+              scroll={{ y: 340 }}
+            />
+          )
+        ) : filteredApprovedIrregulars.length === 0 ? (
+          <div style={{ textAlign: 'center', padding: '36px 0', color: 'var(--text-muted)', fontSize: 13 }}>
+            Chưa có ngày nào được duyệt.
+          </div>
         ) : (
-          <>
-            <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 12 }}>
-              Danh sách các ngày bất thường đã được duyệt tính tiền ăn.
-            </div>
-            {approvedIrregulars.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '40px 0', color: '#9ca3af', fontSize: 13 }}>
-                Chưa có ngày nào được duyệt.
-              </div>
-            ) : (
-              <AntTable
-                dataSource={approvedIrregulars}
-                columns={[
-                  {
-                    title: 'Họ tên',
-                    dataIndex: 'full_name',
-                    render: (v, r) => (
-                      <div>
-                        <div style={{ fontWeight: 600, fontSize: 13 }}>{v}</div>
-                        <div style={{ fontSize: 11, color: '#9ca3af' }}>{r.employee_code}</div>
-                      </div>
-                    ),
-                  },
-                  {
-                    title: 'Ca',
-                    key: 'shift',
-                    width: 55,
-                    render: (_, r) => <Tag style={{ fontSize: 10, margin: 0 }}>{r.cell.shift_code || '–'}</Tag>,
-                  },
-                  {
-                    title: 'Ngày',
-                    key: 'date',
-                    width: 75,
-                    render: (_, r) => dayjs(r.cell.work_date).format('DD/MM'),
-                  },
-                  {
-                    title: 'Giờ',
-                    key: 'time',
-                    width: 100,
-                    render: (_, r) => (
-                      <span style={{ fontSize: 11 }}>
-                        {r.cell.check_in ? dayjs(r.cell.check_in).format('HH:mm') : '–'}
-                        {' → '}
-                        {r.cell.check_out ? dayjs(r.cell.check_out).format('HH:mm') : '–'}
-                      </span>
-                    ),
-                  },
-                  {
-                    title: 'Tiền ăn',
-                    key: 'meal',
-                    width: 80,
-                    render: (_, r) => <b style={{ color: '#16a34a' }}>{(r.cell.meal_allowance || 0).toLocaleString()}đ</b>,
-                  },
-                  {
-                    title: 'Trạng thái',
-                    key: 'status',
-                    width: 90,
-                    render: () => <Tag color="success" style={{ fontSize: 10 }}>✓ Đã duyệt</Tag>,
-                  },
-                  {
-                    title: '',
-                    key: 'action',
-                    width: 50,
-                    align: 'center',
-                    render: (_, r) => (
-                      <Popconfirm
-                        title="Xóa lượt duyệt này?"
-                        description="Khôi phục trạng thái chờ duyệt."
-                        onConfirm={() => handleDeleteApproval(r.approval_id)}
-                        okText="Xóa"
-                        cancelText="Hủy"
-                        okButtonProps={{ danger: true }}
-                      >
-                        <Button
-                          type="text"
-                          danger
-                          icon={<DeleteOutlined />}
-                          size="small"
-                        />
-                      </Popconfirm>
-                    ),
-                  },
-                ]}
-                size="small"
-                pagination={false}
-                scroll={{ y: 350 }}
-              />
-            )}
-          </>
+          <AntTable
+            dataSource={filteredApprovedIrregulars}
+            columns={[
+              {
+                title: 'Họ tên',
+                dataIndex: 'full_name',
+                render: (v, r) => (
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 12.5 }}>{v}</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>#{r.employee_code}</div>
+                  </div>
+                ),
+              },
+              { title: 'Ca', key: 'shift', width: 62, render: (_, r) => <Tag style={{ margin: 0 }}>{r.cell.shift_code || '–'}</Tag> },
+              { title: 'Ngày', key: 'date', width: 78, render: (_, r) => dayjs(r.cell.work_date).format('DD/MM') },
+              {
+                title: 'Giờ',
+                key: 'time',
+                width: 112,
+                render: (_, r) => (
+                  <span style={{ fontSize: 12 }}>
+                    {r.cell.check_in ? dayjs(r.cell.check_in).format('HH:mm') : '–'} → {r.cell.check_out ? dayjs(r.cell.check_out).format('HH:mm') : '–'}
+                  </span>
+                ),
+              },
+              { title: 'Tiền ăn', key: 'meal', width: 92, render: (_, r) => <b style={{ color: 'var(--hl-green)' }}>{(r.cell.meal_allowance || 0).toLocaleString('vi-VN')} đ</b> },
+              { title: 'Trạng thái', key: 'status', width: 94, render: () => <Tag color="success">✓ Đã duyệt</Tag> },
+              {
+                title: '',
+                key: 'action',
+                width: 52,
+                align: 'center',
+                render: (_, r) => (
+                  <Popconfirm
+                    title="Xóa lượt duyệt này?"
+                    description="Khôi phục trạng thái chờ duyệt."
+                    onConfirm={() => handleDeleteApproval(r.approval_id)}
+                    okText="Xóa"
+                    cancelText="Hủy"
+                    okButtonProps={{ danger: true }}
+                  >
+                    <Button type="text" danger icon={<DeleteOutlined />} size="small" />
+                  </Popconfirm>
+                ),
+              },
+            ]}
+            size="small"
+            pagination={false}
+            scroll={{ y: 340 }}
+          />
         )}
       </Modal>
     </div>

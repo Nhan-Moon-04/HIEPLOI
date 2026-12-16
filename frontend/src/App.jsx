@@ -50,8 +50,20 @@ export default function App() {
   const { mode, primaryColor } = useThemeStore();
 
   useEffect(() => {
+    document.documentElement.setAttribute('data-theme', mode);
     document.body.className = mode === 'dark' ? 'dark' : '';
-  }, [mode]);
+    if (primaryColor) {
+      document.documentElement.style.setProperty('--hl-primary', primaryColor);
+      document.documentElement.style.setProperty(
+        '--hl-primary-dark',
+        primaryColor.toLowerCase() === '#154d86' ? '#58aaf0' : primaryColor
+      );
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', mode === 'dark' ? '#0b1220' : '#eef2f6');
+    }
+  }, [mode, primaryColor]);
 
   return (
     <ConfigProvider theme={getThemeConfig(mode, primaryColor)} locale={viVN}>

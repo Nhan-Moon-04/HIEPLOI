@@ -248,184 +248,88 @@ export default function AttendanceDetailModal({ visible, onClose, data }) {
       </Row>
 
       <style>{`
-        :root {
-          --p-blue: hsl(221, 83%, 53%);
-          --p-blue-light: hsl(221, 83%, 96%);
-          --p-green: hsl(142, 71%, 45%);
-          --p-green-light: hsl(142, 71%, 96%);
-          --p-red: hsl(0, 84%, 60%);
-          --p-red-light: hsl(0, 84%, 96%);
-          --p-orange: hsl(38, 92%, 50%);
-          --p-orange-light: hsl(38, 92%, 96%);
-          --p-slate-50: #f8fafc;
-          --p-slate-100: #f1f5f9;
-          --p-slate-200: #e2e8f0;
-          --p-slate-700: #334155;
-          --p-slate-900: #0f172a;
-        }
-
         .premium-modal .ant-modal-content {
-          border-radius: 16px;
+          border-radius: var(--radius-lg);
           overflow: hidden;
-          box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.15);
         }
-
-        .modal-header-custom {
-          padding-bottom: 12px;
-          margin-bottom: -10px;
+        .premium-modal .modal-header-custom { padding-bottom: 10px; }
+        .premium-modal .user-info { display: flex; align-items: center; gap: 14px; }
+        .premium-modal .avatar-mini {
+          width: 42px; height: 42px;
+          background: var(--brand-primary-light);
+          color: var(--brand-primary);
+          border-radius: 10px;
+          display: flex; align-items: center; justify-content: center;
+          font-size: 19px;
+          border: 1px solid var(--border-color);
         }
-
-        .user-info {
-          display: flex;
-          align-items: center;
-          gap: 16px;
-        }
-
-        .avatar-mini {
-          width: 44px;
-          height: 44px;
-          background: var(--p-blue-light);
-          color: var(--p-blue);
-          border-radius: 12px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          font-size: 20px;
-          border: 1px solid var(--p-blue);
-        }
-
-        .stats-grid {
+        .premium-modal .stats-grid {
           display: grid;
-          grid-template-columns: repeat(6, 1fr);
-          gap: 12px;
-        }
-
-        .stat-p-card {
-          background: #fff;
-          border: 1px solid var(--p-slate-200);
-          border-radius: 12px;
-          padding: 12px;
-          display: flex;
-          align-items: flex-start;
+          grid-template-columns: repeat(6, minmax(0, 1fr));
           gap: 10px;
-          transition: all 0.3s ease;
         }
-
-        .stat-p-card:hover {
-          transform: translateY(-2px);
-          box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
-          border-color: var(--p-blue);
+        @media (max-width: 960px) {
+          .premium-modal .stats-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
         }
-
-        .stat-p-card .icon-box {
-          width: 32px;
-          height: 32px;
-          border-radius: 8px;
-          background: var(--p-slate-100);
-          color: var(--p-slate-700);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          font-size: 16px;
-          flex-shrink: 0;
+        @media (max-width: 600px) {
+          .premium-modal .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         }
-
-        .stat-p-card.blue .icon-box { background: var(--p-blue-light); color: var(--p-blue); }
-        .stat-p-card.red .icon-box { background: var(--p-red-light); color: var(--p-red); }
-        .stat-p-card.orange .icon-box { background: var(--p-orange-light); color: var(--p-orange); }
-        .stat-p-card.warning .icon-box { background: #fffbeb; color: #d97706; }
-        .stat-p-card.green .icon-box { background: var(--p-green-light); color: var(--p-green); }
-
-        .stat-p-card.highlight {
-          background: var(--p-blue);
-          border-color: var(--p-blue);
+        .premium-modal .stat-p-card {
+          background: var(--bg-subtle);
+          border: 1px solid var(--border-color);
+          border-radius: var(--radius-md);
+          padding: 11px 12px;
+          display: flex; align-items: flex-start; gap: 10px;
+          transition: border-color 0.14s ease;
         }
-        .stat-p-card.highlight .icon-box { background: rgba(255,255,255,0.2); color: #fff; }
-        .stat-p-card.highlight .label { color: rgba(255,255,255,0.8); }
-        .stat-p-card.highlight .value { color: #fff; }
-
-        .stat-p-card .label { font-size: 10px; font-weight: 700; color: #64748b; margin-bottom: 2px; }
-        .stat-p-card .value { font-size: 18px; font-weight: 800; color: var(--p-slate-900); line-height: 1; }
-
-        .section-title {
-          font-size: 12px;
-          font-weight: 800;
-          color: var(--p-slate-700);
-          margin-bottom: 12px;
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          letter-spacing: 0.5px;
+        .premium-modal .stat-p-card:hover { border-color: var(--brand-primary); }
+        .premium-modal .stat-p-card .icon-box {
+          width: 30px; height: 30px; border-radius: 8px;
+          background: var(--bg-surface); color: var(--text-secondary);
+          display: flex; align-items: center; justify-content: center;
+          font-size: 15px; flex-shrink: 0;
         }
-
-        .section-title .dot { width: 8px; height: 8px; border-radius: 50%; }
-        .section-title .dot.blue { background: var(--p-blue); box-shadow: 0 0 0 3px var(--p-blue-light); }
-        .section-title .dot.green { background: var(--p-green); box-shadow: 0 0 0 3px var(--p-green-light); }
-
-        /* Tables Customization */
-        .ant-table-wrapper {
-          background: #fff;
-          border-radius: 12px;
+        .premium-modal .stat-p-card.blue .icon-box { background: var(--brand-primary-light); color: var(--brand-primary); }
+        .premium-modal .stat-p-card.red .icon-box { background: var(--hl-red-light); color: var(--hl-red); }
+        .premium-modal .stat-p-card.orange .icon-box { background: var(--hl-orange-light); color: var(--hl-orange); }
+        .premium-modal .stat-p-card.warning .icon-box { background: var(--hl-orange-light); color: var(--hl-orange); }
+        .premium-modal .stat-p-card.green .icon-box { background: var(--hl-green-light); color: var(--hl-green); }
+        .premium-modal .stat-p-card.highlight {
+          background: var(--brand-primary);
+          border-color: var(--brand-primary);
         }
-
-        .p-table-compact .ant-table-thead > tr > th,
-        .p-table-main .ant-table-thead > tr > th {
-          background: var(--p-slate-50) !important;
-          color: #64748b !important;
-          font-size: 11px !important;
-          font-weight: 700 !important;
-          text-transform: uppercase;
-          border-bottom: 2px solid var(--p-slate-200) !important;
-          padding: 8px 8px !important;
+        .premium-modal .stat-p-card.highlight .icon-box { background: rgba(255,255,255,0.2); color: #fff; }
+        .premium-modal .stat-p-card.highlight .label { color: rgba(255,255,255,0.85); }
+        .premium-modal .stat-p-card.highlight .value { color: #fff; }
+        .premium-modal .stat-p-card .label { font-size: 10px; font-weight: 700; color: var(--text-muted); margin-bottom: 3px; }
+        .premium-modal .stat-p-card .value { font-size: 18px; font-weight: 800; color: var(--text-main); line-height: 1.1; font-variant-numeric: tabular-nums; }
+        .premium-modal .section-title {
+          font-size: 11.5px; font-weight: 800; color: var(--text-secondary);
+          margin-bottom: 10px; display: flex; align-items: center; gap: 8px; letter-spacing: 0.04em;
         }
-
-        .ant-table-tbody > tr > td {
-          padding: 6px 8px !important;
-          border-bottom: 1px solid var(--p-slate-100) !important;
-          font-size: 12px !important;
-        }
-
-        .ant-table-tbody > tr:hover > td {
-          background: var(--p-slate-50) !important;
-        }
-
-        .row-p-absent { background: var(--p-red-light) !important; }
-        .row-p-sunday { background: var(--p-orange-light) !important; }
-
-        /* Cell Styling */
-        .date-cell { display: flex; flex-direction: column; }
-        .date-num { font-weight: 700; color: var(--p-slate-900); font-size: 13px; }
-        .date-dow { font-size: 11px; color: #94a3b8; font-weight: 600; }
-        .date-dow.is-sunday { color: var(--p-red); }
-
-        .shift-tag {
-          display: inline-block;
-          padding: 1px 6px;
-          border-radius: 6px;
-          font-size: 10px;
-          font-weight: 800;
-        }
-        .shift-tag.present { background: var(--p-blue-light); color: var(--p-blue); }
-        .shift-tag.absent { background: var(--p-red-light); color: var(--p-red); }
-
-        .time-range { display: flex; align-items: center; gap: 4px; font-family: 'JetBrains Mono', monospace; font-size: 11px; }
-        .time-range .time { font-weight: 600; color: var(--p-slate-700); }
-        .time-range .arrow { color: #cbd5e1; }
-
-        .hours-val { font-weight: 700; color: var(--p-slate-900); font-size: 12px; }
-        .ot-val { font-weight: 700; color: var(--p-orange); font-size: 12px; }
-        
-        .empty-val { color: #e2e8f0; }
-        .status-absent { font-style: italic; color: #94a3b8; font-size: 11px; }
-        
-        .note-text { font-size: 11px; font-weight: 500; display: block; max-width: 100%; word-break: break-word; line-height: 1.3; }
-        .status-danger { color: var(--p-red); }
-        .status-warning { color: var(--p-orange); }
-        .status-default { color: #64748b; }
-
-        /* Scrollbar */
-        .ant-table-body::-webkit-scrollbar { width: 6px; }
-        .ant-table-body::-webkit-scrollbar-thumb { background: #e2e8f0; border-radius: 3px; }
+        .premium-modal .section-title .dot { width: 8px; height: 8px; border-radius: 50%; }
+        .premium-modal .section-title .dot.blue { background: var(--brand-primary); box-shadow: 0 0 0 3px var(--brand-primary-light); }
+        .premium-modal .section-title .dot.green { background: var(--hl-green); box-shadow: 0 0 0 3px var(--hl-green-light); }
+        .premium-modal .row-p-absent > td { background: var(--hl-red-light) !important; }
+        .premium-modal .row-p-sunday > td { background: var(--hl-orange-light) !important; }
+        .premium-modal .date-cell { display: flex; flex-direction: column; }
+        .premium-modal .date-num { font-weight: 700; color: var(--text-main); font-size: 12.5px; }
+        .premium-modal .date-dow { font-size: 11px; color: var(--text-muted); font-weight: 600; }
+        .premium-modal .date-dow.is-sunday { color: var(--hl-red); }
+        .premium-modal .shift-tag { display: inline-block; padding: 1px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 700; }
+        .premium-modal .shift-tag.present { background: var(--brand-primary-light); color: var(--brand-primary); }
+        .premium-modal .shift-tag.absent { background: var(--hl-red-light); color: var(--hl-red); }
+        .premium-modal .time-range { display: flex; align-items: center; gap: 4px; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+        .premium-modal .time-range .time { font-weight: 600; color: var(--text-main); }
+        .premium-modal .time-range .arrow { color: var(--text-muted); }
+        .premium-modal .hours-val { font-weight: 700; color: var(--text-main); font-size: 12px; }
+        .premium-modal .ot-val { font-weight: 700; color: var(--hl-orange); font-size: 12px; }
+        .premium-modal .empty-val { color: var(--border-strong); }
+        .premium-modal .status-absent { font-style: italic; color: var(--text-muted); font-size: 11px; }
+        .premium-modal .note-text { font-size: 11px; font-weight: 500; display: block; max-width: 100%; word-break: break-word; line-height: 1.35; }
+        .premium-modal .status-danger { color: var(--hl-red); }
+        .premium-modal .status-warning { color: var(--hl-orange); }
+        .premium-modal .status-default { color: var(--text-muted); }
       `}</style>
     </Modal>
   );

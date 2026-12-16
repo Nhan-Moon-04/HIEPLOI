@@ -3,6 +3,7 @@ import { DatePicker, Button, Tag, Select, message, Upload, Spin, Popover, Toolti
 import { CalendarOutlined, UploadOutlined, SearchOutlined, DeleteOutlined, CheckOutlined, ThunderboltOutlined, LockOutlined, CheckCircleOutlined, EditOutlined, TeamOutlined, AppstoreOutlined, UnorderedListOutlined } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import dayjs from 'dayjs';
+import { normalizeSearchText } from '../components/Common/PageShell';
 import api from '../api/client';
 import useAuthStore from '../stores/authStore';
 import useMonthStore from '../stores/monthStore';
@@ -150,17 +151,19 @@ export default function Schedules() {
       if (d.month_key) setMonthKey(d.month_key);
       qc.invalidateQueries(['schedule']);
     },
-    onError: (e) => message.error(e.response?.data?.detail || 'Loi import'),
+    onError: (e) => message.error(e.response?.data?.detail || 'Lỗi import lịch làm việc'),
   });
 
+  const [deptFilter, setDeptFilter] = useState(null);
   const s = schedule || { rows: [], weekdays: {}, days_in_month: 30 };
   const isLocked = !!s.is_locked;
   const days = Array.from({ length: s.days_in_month }, (_, i) => i + 1);
-  const normalizedSearch = searchTerm.trim().toLowerCase();
+  const normalizedSearch = normalizeSearchText(searchTerm);
   const filteredRows = (s.rows || []).filter((row) => {
+    if (deptFilter && row.department !== deptFilter) return false;
     if (!normalizedSearch) return true;
-    return String(row.employee_code || '').toLowerCase().includes(normalizedSearch)
-      || String(row.full_name || '').toLowerCase().includes(normalizedSearch);
+    const hay = normalizeSearchText(`${row.employee_code || ''} ${row.full_name || ''} ${row.department || ''} ${row.default_shift_code || ''}`);
+    return hay.includes(normalizedSearch);
   });
 
   const openOtPopover = (row, day) => {
@@ -457,7 +460,6 @@ export default function Schedules() {
               icon={<CalendarOutlined />}
               onClick={() => { setBatchModal(true); setBatchTab('add'); }}
               disabled={isLocked}
-              style={{ background: '#10b981', borderColor: '#10b981' }}
             >
               Quản lý ca tùy chỉnh
             </Button>
@@ -487,18 +489,33 @@ export default function Schedules() {
         <DatePicker
           picker="month" value={dayjs(monthKey)}
           onChange={(d) => d && setMonthKey(d.format('YYYY-MM'))}
-          format="[Tháng] M/YYYY" style={{ width: 140 }}
-          suffixIcon={<CalendarOutlined style={{ color: '#9ca3af' }} />}
+          format="[Tháng] MM/YYYY" style={{ width: 150 }}
+          allowClear={false}
+          suffixIcon={<CalendarOutlined style={{ color: 'var(--text-muted)' }} />}
           size="middle"
+        />
+        <Select
+          placeholder="Tất cả bộ phận"
+          allowClear
+          showSearch
+          value={deptFilter}
+          onChange={setDeptFilter}
+          style={{ width: 170 }}
+          options={departments.map((d) => ({ value: d, label: d }))}
         />
         <Input
-          placeholder="Tìm mã NV, họ tên..."
+          placeholder="Tìm mã NV, họ tên, ca..."
           allowClear value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
-          prefix={<SearchOutlined style={{ color: '#9ca3af' }} />}
-          style={{ width: 220 }}
+          prefix={<SearchOutlined style={{ color: 'var(--text-muted)' }} />}
+          style={{ width: 230 }}
           size="middle"
         />
+        {(deptFilter || searchTerm) && (
+          <Button size="small" onClick={() => { setDeptFilter(null); setSearchTerm(''); }}>
+            Xóa lọc
+          </Button>
+        )}
       </div>
 
       {/* Schedule grid */}
@@ -728,7 +745,6 @@ export default function Schedules() {
                         setBatchSelectedEmps(filteredIds);
                         message.success(`Đã chọn toàn bộ ${filteredIds.length} nhân viên của bộ phận ${batchDept}`);
                       }}
-                      style={{ background: '#f3f4f6' }}
                     >
                       Chọn hết
                     </Button>
@@ -798,8 +814,8 @@ export default function Schedules() {
                     key: 'batch_name',
                     render: (v, r) => (
                       <div>
-                        <div style={{ fontWeight: 600, fontSize: 13, color: '#111827' }}>{v}</div>
-                        <div style={{ fontSize: 11, color: '#6b7280', marginTop: 2 }}>
+                        <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-main)' }}>{v}</div>
+                        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
                           <CalendarOutlined style={{ marginRight: 4 }} />
                           Áp dụng: <b>{r.start_date_fmt}</b> – <b>{r.end_date_fmt}</b> ({r.days_count} ngày)
                         </div>

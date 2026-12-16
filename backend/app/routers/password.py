@@ -7,7 +7,6 @@ POST /auth/otp/verify           — xác nhận mã OTP đăng nhập
 """
 import uuid
 import secrets
-import random
 import asyncio
 from datetime import datetime, timezone, timedelta
 from typing import Optional
@@ -20,7 +19,12 @@ from app.database import get_db
 from app.models.user import AppUser
 from app.models.auth_tokens import PasswordResetToken, OtpCode
 from app.models.session import UserSession
-from app.utils.security import get_password_hash, create_access_token, create_refresh_token, get_client_ip
+from app.utils.security import (
+    get_password_hash, create_access_token, create_refresh_token,
+    get_client_ip, get_rate_limit_ip, generate_secure_otp, verify_otp_constant_time,
+)
+from app.utils.security_guards import resolve_safe_frontend_origin
+from app.utils.audit_helper import log_audit
 from app.utils.email_service import send_reset_password_email, send_otp_email
 from app.utils.rate_limiter import check_email_rate_limit, record_email_sent
 from app.config import get_settings
@@ -60,7 +64,7 @@ class OtpResendRequest(BaseModel):
 # ─── Helpers ─────────────────────────────────────────────────────────────────
 
 def _gen_otp() -> str:
-    return str(random.randint(100000, 999999))
+    return generate_secure_otp()
 
 
 async def _find_user_by_email_or_username(db: AsyncSession, identifier: str) -> Optional[AppUser]:
@@ -89,7 +93,7 @@ async def forgot_password(
     Rate limit: 5 lần / 15 phút per IP.
     Luôn trả về 200 kể cả khi email không tồn tại (tránh lộ thông tin).
     """
-    client_ip = get_client_ip(req)
+    client_ip = get_rate_limit_ip(req)
 
     # Rate limit theo IP
     allowed, remaining, retry_after = check_email_rate_limit(client_ip)
@@ -125,16 +129,15 @@ async def forgot_password(
         # Ghi rate limit TRƯỚC khi gửi mail
         record_email_sent(client_ip)
 
-        # Xác định URL frontend: lấy từ HTTP header Origin/Referer (trình duyệt tự gửi)
-        http_origin = req.headers.get("origin") or ""
-        if not http_origin:
-            referer = req.headers.get("referer") or ""
-            if referer:
-                # Extract origin from referer: http://host:port/path → http://host:port
-                from urllib.parse import urlparse
-                parsed = urlparse(referer)
-                http_origin = f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme and parsed.netloc else ""
-        origin = http_origin.rstrip("/") or (body.frontend_origin or "").rstrip("/") or settings.FRONTEND_URL
+        # Xác định URL frontend AN TOÀN (chống Host/Origin Header Injection)
+        extra_origins = [o.strip() for o in (settings.ALLOWED_ORIGINS or "").split(",") if o.strip()]
+        origin = resolve_safe_frontend_origin(
+            http_origin=req.headers.get("origin"),
+            referer=req.headers.get("referer"),
+            body_origin=body.frontend_origin,
+            default_frontend_url=settings.FRONTEND_URL,
+            extra_allowed_origins=extra_origins,
+        )
 
         # Gửi email synchronous để debug
         send_reset_password_email(
@@ -230,7 +233,10 @@ async def reset_password(body: ResetPasswordRequest, db: AsyncSession = Depends(
         .where(UserSession.user_id == user.id, UserSession.is_active == True)
         .values(is_active=False, revoked_at=_utcnow())
     )
-
+    await log_audit(
+        db, "app_users", user.id, "RESET_PASSWORD", user.username,
+        notes="Đặt lại mật khẩu qua email & thu hồi toàn bộ phiên đăng nhập cũ"
+    )
     await db.commit()
     return {"detail": "Mật khẩu đã được cập nhật. Vui lòng đăng nhập lại."}
 
@@ -247,7 +253,12 @@ async def verify_otp(
     Xác nhận mã OTP 6 số → trả về access token (hoàn tất đăng nhập).
     otp_session_id là ID của record OtpCode trong DB.
     """
-    r = await db.execute(select(OtpCode).where(OtpCode.id == int(body.otp_session_id)))
+    try:
+        otp_id = int(body.otp_session_id)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Phiên OTP không hợp lệ.")
+
+    r = await db.execute(select(OtpCode).where(OtpCode.id == otp_id))
     otp_obj = r.scalar_one_or_none()
 
     if not otp_obj or otp_obj.used or otp_obj.expires_at < _utcnow():
@@ -259,7 +270,7 @@ async def verify_otp(
             detail="Đã nhập sai quá nhiều lần. Vui lòng đăng nhập lại.",
         )
 
-    if otp_obj.code != body.code.strip():
+    if not verify_otp_constant_time(otp_obj.code, body.code):
         otp_obj.attempts += 1
         remaining = settings.OTP_MAX_ATTEMPTS - otp_obj.attempts
         await db.commit()
@@ -332,7 +343,11 @@ async def resend_otp(
     """
     Gửi lại email OTP — cooldown 120 giây để tránh Gmail delay do email trùng.
     """
-    r = await db.execute(select(OtpCode).where(OtpCode.id == int(body.otp_session_id)))
+    try:
+        otp_id = int(body.otp_session_id)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Phiên OTP không hợp lệ.")
+    r = await db.execute(select(OtpCode).where(OtpCode.id == otp_id))
     otp_obj = r.scalar_one_or_none()
 
     if not otp_obj or otp_obj.used or otp_obj.expires_at < _utcnow():

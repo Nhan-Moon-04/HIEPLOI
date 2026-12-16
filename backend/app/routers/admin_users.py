@@ -17,6 +17,7 @@ from app.models.user import AppUser, UserRole
 from app.models.session import UserSession
 from app.schemas.user import UserResponse, SessionResponse
 from app.utils.security import get_password_hash
+from app.utils.audit_helper import log_audit
 from app.middleware.auth import get_current_user, require_roles
 
 router = APIRouter(prefix="/admin", tags=["Admin - User Management"])
@@ -145,6 +146,12 @@ async def create_user(
         employee_id=body.employee_id,
     )
     db.add(user)
+    await db.flush()
+    await log_audit(
+        db, "app_users", user.id, "CREATE", _admin.username,
+        after_data={"username": user.username, "full_name": user.full_name, "role": user.role.value, "employee_id": user.employee_id},
+        notes=f"Admin tạo tài khoản {user.username}"
+    )
     await db.commit()
     await db.refresh(user)
     return UserResponse.model_validate(user)
@@ -194,6 +201,10 @@ async def update_user(
     if not user:
         raise HTTPException(status_code=404, detail="Không tìm thấy user")
 
+    if user_id == _admin.id and body.role is not None and body.role != UserRole.ADMIN:
+        raise HTTPException(status_code=400, detail="Không thể tự hạ quyền Admin của chính mình")
+
+    before_data = {"full_name": user.full_name, "role": user.role.value, "employee_id": user.employee_id}
     if body.full_name is not None:
         user.full_name = body.full_name
     if body.role is not None:
@@ -201,6 +212,12 @@ async def update_user(
     if body.employee_id is not None:
         user.employee_id = body.employee_id
 
+    after_data = {"full_name": user.full_name, "role": user.role.value, "employee_id": user.employee_id}
+    await log_audit(
+        db, "app_users", user.id, "UPDATE", _admin.username,
+        before_data=before_data, after_data=after_data,
+        notes=f"Admin cập nhật tài khoản {user.username}"
+    )
     await db.commit()
     await db.refresh(user)
     return UserResponse.model_validate(user)
@@ -222,6 +239,18 @@ async def admin_set_password(
         raise HTTPException(status_code=400, detail="Mật khẩu phải có ít nhất 6 ký tự")
 
     user.password_hash = get_password_hash(body.new_password)
+    user.login_attempts = 0
+    user.locked_until = None
+    # Thu hồi toàn bộ phiên đang hoạt động của user sau khi Admin đặt lại mật khẩu
+    await db.execute(
+        update(UserSession)
+        .where(UserSession.user_id == user_id, UserSession.is_active == True)
+        .values(is_active=False, revoked_at=_utcnow())
+    )
+    await log_audit(
+        db, "app_users", user.id, "RESET_PASSWORD", _admin.username,
+        notes=f"Admin đặt lại mật khẩu & thu hồi phiên đăng nhập cho {user.username}"
+    )
     await db.commit()
     return {"detail": f"Đã đặt lại mật khẩu cho {user.username}"}
 
@@ -251,8 +280,14 @@ async def toggle_user_active(
             .values(is_active=False, revoked_at=_utcnow())
         )
 
-    await db.commit()
     state = "kích hoạt" if user.is_active else "vô hiệu hoá"
+    await log_audit(
+        db, "app_users", user.id, "UPDATE", admin.username,
+        before_data={"is_active": not user.is_active},
+        after_data={"is_active": user.is_active},
+        notes=f"Admin {state} tài khoản {user.username}"
+    )
+    await db.commit()
     return {"detail": f"Đã {state} tài khoản {user.username}", "is_active": user.is_active}
 
 
@@ -271,6 +306,19 @@ async def delete_user(
     if not user:
         raise HTTPException(status_code=404, detail="Không tìm thấy user")
 
+    if user.role == UserRole.ADMIN:
+        admin_cnt = (await db.execute(
+            select(func.count(AppUser.id)).where(AppUser.role == UserRole.ADMIN, AppUser.is_active == True)
+        )).scalar() or 0
+        if admin_cnt <= 1:
+            raise HTTPException(status_code=400, detail="Không thể xoá quản trị viên hoạt động cuối cùng của hệ thống")
+
+    before_data = {"username": user.username, "full_name": user.full_name, "role": user.role.value}
+    await log_audit(
+        db, "app_users", user.id, "DELETE", admin.username,
+        before_data=before_data,
+        notes=f"Admin xoá tài khoản {user.username}"
+    )
     await db.delete(user)
     await db.commit()
     return {"detail": f"Đã xoá user {user.username}"}
@@ -336,6 +384,10 @@ async def admin_revoke_session(
 
     session.is_active = False
     session.revoked_at = _utcnow()
+    await log_audit(
+        db, "user_sessions", session_id, "REVOKE", _admin.username,
+        notes=f"Admin thu hồi phiên đăng nhập (user_id={user_id})"
+    )
     await db.commit()
     return {"detail": "Đã đăng xuất thiết bị"}
 
@@ -351,6 +403,10 @@ async def admin_revoke_all_sessions(
         update(UserSession)
         .where(UserSession.user_id == user_id, UserSession.is_active == True)
         .values(is_active=False, revoked_at=_utcnow())
+    )
+    await log_audit(
+        db, "user_sessions", str(user_id), "REVOKE_ALL", _admin.username,
+        notes=f"Admin thu hồi toàn bộ phiên đăng nhập của user_id={user_id}"
     )
     await db.commit()
     return {"detail": "Đã đăng xuất tất cả thiết bị của user"}

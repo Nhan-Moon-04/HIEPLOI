@@ -1,38 +1,64 @@
 import { useState, useEffect } from 'react';
-import { Form, Input, Button, Result, Spin } from 'antd';
-import { LockOutlined, CheckCircleOutlined, CloseCircleOutlined } from '@ant-design/icons';
+import { Form, Input, Button, Result, Spin, Alert } from 'antd';
+import {
+  LockOutlined, CheckCircleOutlined, CloseCircleOutlined,
+  WifiOutlined, SunOutlined, MoonOutlined, ArrowLeftOutlined,
+} from '@ant-design/icons';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import api from '../api/client';
+import useThemeStore from '../stores/themeStore';
 
 export default function ResetPassword() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { mode, toggle } = useThemeStore();
   const token = searchParams.get('token');
 
-  const [status, setStatus] = useState('checking'); // checking | valid | invalid | success
+  const [status, setStatus] = useState('checking'); // checking | valid | invalid | network_error | success
+  const [statusError, setStatusError] = useState('');
+  const [submitError, setSubmitError] = useState(null);
   const [username, setUsername] = useState('');
   const [loading, setLoading] = useState(false);
   const [countdown, setCountdown] = useState(5);
   const [form] = Form.useForm();
 
-  // Verify token khi load trang
-  useEffect(() => {
-    if (!token) { setStatus('invalid'); return; }
-
-    api.get(`/auth/reset-password/check?token=${token}`)
-      .then(res => {
+  const checkToken = () => {
+    if (!token) {
+      setStatus('invalid');
+      return;
+    }
+    setStatus('checking');
+    api
+      .get('/auth/reset-password/check', { params: { token } })
+      .then((res) => {
         setUsername(res.data.username || '');
         setStatus('valid');
       })
-      .catch(() => setStatus('invalid'));
+      .catch((err) => {
+        if (!err.response || err.response.status >= 500) {
+          setStatusError(err.friendlyMessage || 'Không thể kết nối máy chủ để kiểm tra liên kết.');
+          setStatus('network_error');
+        } else {
+          setStatusError(err.response?.data?.detail || '');
+          setStatus('invalid');
+        }
+      });
+  };
+
+  useEffect(() => {
+    checkToken();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
-  // Đếm ngược sau khi đặt lại mật khẩu thành công
   useEffect(() => {
     if (status !== 'success') return;
     const t = setInterval(() => {
-      setCountdown(c => {
-        if (c <= 1) { navigate('/login'); clearInterval(t); return 0; }
+      setCountdown((c) => {
+        if (c <= 1) {
+          navigate('/login');
+          clearInterval(t);
+          return 0;
+        }
         return c - 1;
       });
     }, 1000);
@@ -41,6 +67,7 @@ export default function ResetPassword() {
 
   const onFinish = async (values) => {
     setLoading(true);
+    setSubmitError(null);
     try {
       await api.post('/auth/reset-password', {
         token,
@@ -48,10 +75,7 @@ export default function ResetPassword() {
       });
       setStatus('success');
     } catch (err) {
-      form.setFields([{
-        name: 'new_password',
-        errors: [err.response?.data?.detail || 'Đặt lại mật khẩu thất bại'],
-      }]);
+      setSubmitError(err.response?.data?.detail || err.friendlyMessage || 'Đặt lại mật khẩu thất bại. Vui lòng thử lại.');
     } finally {
       setLoading(false);
     }
@@ -59,27 +83,44 @@ export default function ResetPassword() {
 
   return (
     <div className="login-page">
+      <div className="hl-login-topbar">
+        <button type="button" className="hl-login-theme-btn" onClick={toggle}>
+          {mode === 'light' ? <MoonOutlined /> : <SunOutlined />}
+          <span>{mode === 'light' ? 'Chế độ tối' : 'Chế độ sáng'}</span>
+        </button>
+      </div>
+
       <div className="rp-box">
-        {/* Header */}
         <div className="rp-header">
           <div className="rp-logo">HL</div>
           <h1 className="rp-title">Hiệp Lợi HR</h1>
-          <p className="rp-sub">Hệ thống quản lý nhân sự</p>
+          <p className="rp-sub">Khôi phục mật khẩu tài khoản</p>
         </div>
 
-        {/* States */}
         {status === 'checking' && (
           <div className="rp-center">
             <Spin size="large" />
-            <p style={{ marginTop: 12, color: '#6b7280', fontSize: 13 }}>Đang xác thực link...</p>
+            <p style={{ marginTop: 12, color: 'var(--text-muted)', fontSize: 13 }}>Đang xác thực liên kết…</p>
           </div>
+        )}
+
+        {status === 'network_error' && (
+          <Result
+            icon={<WifiOutlined style={{ color: 'var(--hl-orange)' }} />}
+            title="Không kết nối được máy chủ"
+            subTitle={statusError}
+            extra={[
+              <Button key="retry" type="primary" onClick={checkToken}>Thử lại</Button>,
+              <Button key="back" onClick={() => navigate('/login')}>Về đăng nhập</Button>,
+            ]}
+          />
         )}
 
         {status === 'invalid' && (
           <Result
-            icon={<CloseCircleOutlined style={{ color: '#ef4444' }} />}
-            title="Link không hợp lệ"
-            subTitle="Link đặt lại mật khẩu đã hết hạn hoặc đã được sử dụng. Vui lòng yêu cầu link mới."
+            icon={<CloseCircleOutlined style={{ color: 'var(--hl-red)' }} />}
+            title="Liên kết không hợp lệ"
+            subTitle={statusError || 'Liên kết đặt lại mật khẩu đã hết hạn hoặc đã được sử dụng. Vui lòng yêu cầu lại.'}
             extra={
               <Button type="primary" onClick={() => navigate('/login')}>
                 Về trang đăng nhập
@@ -91,25 +132,35 @@ export default function ResetPassword() {
         {status === 'valid' && (
           <div className="rp-form-wrap">
             <div className="rp-form-title">
-              <LockOutlined style={{ color: '#276EF1', marginRight: 8 }} />
+              <LockOutlined style={{ color: 'var(--brand-primary)', marginRight: 8 }} />
               Đặt mật khẩu mới
               {username && <span className="rp-username"> cho @{username}</span>}
             </div>
 
-            <Form form={form} layout="vertical" onFinish={onFinish} style={{ marginTop: 16 }}>
+            {submitError && (
+              <Alert
+                type="error"
+                showIcon
+                title={submitError}
+                style={{ marginTop: 12, borderRadius: 8 }}
+              />
+            )}
+
+            <Form form={form} layout="vertical" onFinish={onFinish} style={{ marginTop: 16 }} requiredMark={false}>
               <Form.Item
                 name="new_password"
                 label="Mật khẩu mới"
                 rules={[
-                  { required: true, message: 'Vui lòng nhập mật khẩu' },
-                  { min: 6, message: 'Tối thiểu 6 ký tự' },
+                  { required: true, message: 'Vui lòng nhập mật khẩu mới' },
+                  { min: 6, message: 'Mật khẩu phải có ít nhất 6 ký tự' },
                 ]}
                 style={{ marginBottom: 12 }}
               >
                 <Input.Password
-                  prefix={<LockOutlined style={{ color: '#9ca3af' }} />}
+                  prefix={<LockOutlined style={{ color: 'var(--text-muted)' }} />}
                   placeholder="Tối thiểu 6 ký tự"
                   size="large"
+                  className="login-input"
                 />
               </Form.Item>
 
@@ -121,50 +172,48 @@ export default function ResetPassword() {
                   { required: true, message: 'Vui lòng xác nhận mật khẩu' },
                   ({ getFieldValue }) => ({
                     validator(_, value) {
-                      if (!value || getFieldValue('new_password') === value)
-                        return Promise.resolve();
-                      return Promise.reject(new Error('Mật khẩu không khớp'));
+                      if (!value || getFieldValue('new_password') === value) return Promise.resolve();
+                      return Promise.reject(new Error('Mật khẩu xác nhận không khớp'));
                     },
                   }),
                 ]}
-                style={{ marginBottom: 20 }}
+                style={{ marginBottom: 18 }}
               >
                 <Input.Password
-                  prefix={<LockOutlined style={{ color: '#9ca3af' }} />}
+                  prefix={<LockOutlined style={{ color: 'var(--text-muted)' }} />}
                   placeholder="Nhập lại mật khẩu mới"
                   size="large"
+                  className="login-input"
                 />
               </Form.Item>
 
-              <Button
-                type="primary"
-                htmlType="submit"
-                loading={loading}
-                block
-                size="large"
-                style={{ borderRadius: 8, fontWeight: 600 }}
-              >
-                Đặt lại mật khẩu
+              <Button type="primary" htmlType="submit" loading={loading} block size="large" className="login-btn">
+                Cập nhật mật khẩu
               </Button>
             </Form>
 
             <div className="rp-expire-note">
-              ⏱ Link có hiệu lực trong <strong>5 phút</strong>
+              Liên kết có hiệu lực trong <strong>5 phút</strong> kể từ khi yêu cầu.
+            </div>
+            <div style={{ textAlign: 'center', marginTop: 10 }}>
+              <Button type="link" size="small" icon={<ArrowLeftOutlined />} onClick={() => navigate('/login')}>
+                Quay lại đăng nhập
+              </Button>
             </div>
           </div>
         )}
 
         {status === 'success' && (
           <Result
-            icon={<CheckCircleOutlined style={{ color: '#10b981', fontSize: 48 }} />}
+            icon={<CheckCircleOutlined style={{ color: 'var(--hl-green)', fontSize: 48 }} />}
             title="Mật khẩu đã được cập nhật!"
-            subTitle="Tất cả phiên đăng nhập cũ đã bị đăng xuất để bảo mật."
+            subTitle="Tất cả phiên đăng nhập cũ đã tự động đăng xuất để bảo vệ tài khoản."
             extra={
               <div style={{ textAlign: 'center' }}>
                 <Button type="primary" onClick={() => navigate('/login')}>
                   Đăng nhập ngay
                 </Button>
-                <p style={{ marginTop: 10, color: '#9ca3af', fontSize: 12 }}>
+                <p style={{ marginTop: 10, color: 'var(--text-muted)', fontSize: 12 }}>
                   Tự động chuyển sau <strong>{countdown}s</strong>
                 </p>
               </div>

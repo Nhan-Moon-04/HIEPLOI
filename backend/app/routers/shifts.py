@@ -7,6 +7,7 @@ from app.models.shift import ShiftTemplate
 from app.models.user import AppUser, UserRole
 from app.schemas.shift import ShiftCreate, ShiftUpdate, ShiftResponse
 from app.middleware.auth import get_current_user, require_roles
+from app.utils.audit_helper import log_audit
 
 router = APIRouter(prefix="/shifts", tags=["Shifts - Mã Ca"])
 
@@ -51,6 +52,8 @@ async def create_shift(
     shift = ShiftTemplate(**request.model_dump())
     shift.code = shift.code.upper()
     db.add(shift)
+    await db.flush()
+    await log_audit(db, "shift_templates", shift.id, "CREATE", current_user.username, after_data={"code": shift.code, "name": shift.name})
     await db.commit()
     await db.refresh(shift)
     return ShiftResponse.model_validate(shift)
@@ -69,10 +72,12 @@ async def update_shift(
     if not shift:
         raise HTTPException(status_code=404, detail="Mã ca không tồn tại")
 
+    before_data = {"code": shift.code, "name": shift.name, "meal_allowance": float(shift.meal_allowance or 0)}
     update_data = request.model_dump(exclude_unset=True)
     for key, value in update_data.items():
         setattr(shift, key, value)
 
+    await log_audit(db, "shift_templates", shift.id, "UPDATE", current_user.username, before_data=before_data, after_data=update_data)
     await db.commit()
     await db.refresh(shift)
     return ShiftResponse.model_validate(shift)
@@ -90,6 +95,7 @@ async def delete_shift(
     if not shift:
         raise HTTPException(status_code=404, detail="Mã ca không tồn tại")
 
+    await log_audit(db, "shift_templates", shift.id, "DELETE", current_user.username, before_data={"code": shift.code, "name": shift.name})
     await db.delete(shift)
     await db.commit()
     return {"message": f"Đã xóa mã ca '{shift.code}'"}

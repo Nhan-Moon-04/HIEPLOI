@@ -36,8 +36,8 @@ function fmtK(n) {
 
 // ─── PaySlip Modal ───────────────────────────────────────────────────────────
 function PaySlip({ row, monthKey, onClose }) {
-  if (!row) return null;
   const printRef = useRef();
+  if (!row) return null;
 
   const handlePrint = () => {
     const content = printRef.current.innerHTML;
@@ -243,7 +243,7 @@ function PaySlip({ row, monthKey, onClose }) {
             <tr style={{ backgroundColor: '#f5e0e0' }}>
               <td style={{ border: '1px solid #000', padding: '6px 8px', fontSize: '12px', fontWeight: 'bold' }}></td>
               <td style={{ border: '1px solid #000', padding: '6px 8px', fontSize: '12px' }}>TRỪ TIỀN TẠM ỨNG</td>
-              <td style={{ border: '1px solid #000', padding: '6px 8px', fontSize: '13px', textAlign: 'right', color: '#ef4444' }}>{fmtVal(r.advance)}</td>
+              <td style={{ border: '1px solid #000', padding: '6px 8px', fontSize: '13px', textAlign: 'right', color: '#b91c1c', fontWeight: 600 }}>{fmtVal(r.advance)}</td>
             </tr>
 
             {/* Net Salary (yellow background) */}
@@ -474,7 +474,7 @@ export default function PayrollTable() {
       dataIndex: 'employee_code',
       width: 70,
       fixed: 'left',
-      render: (v) => <span style={{ fontWeight: 600, color: '#276EF1', fontSize: 12 }}>{v}</span>,
+      render: (v) => <span style={{ fontWeight: 600, color: 'var(--brand-primary)', fontSize: 12 }}>{v}</span>,
       sorter: (a, b) => Number(a.employee_code || 0) - Number(b.employee_code || 0),
     },
     {
@@ -485,7 +485,7 @@ export default function PayrollTable() {
       render: (v, r) => (
         <div style={{ cursor: 'pointer' }} onClick={() => setPayslipRow(r)}>
           <div style={{ fontWeight: 600, fontSize: 13 }}>{v}</div>
-          {r.department && <div style={{ fontSize: 10, color: '#9ca3af' }}>{r.department}</div>}
+          {r.department && <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>{r.department}</div>}
         </div>
       ),
       sorter: (a, b) => {
@@ -534,7 +534,7 @@ export default function PayrollTable() {
           >
             <span style={{ fontSize: 12 }}>{fmt(v)}</span>
             {isAdmin && !isLocked && (
-              <EditOutlined style={{ fontSize: 10, color: '#9ca3af', opacity: 0.5 }} />
+              <EditOutlined style={{ fontSize: 10, color: 'var(--text-muted)', opacity: 0.7 }} />
             )}
           </div>
         );
@@ -551,7 +551,7 @@ export default function PayrollTable() {
           </div>
         }>
           <span style={{ fontSize: 12 }}>
-            <b>{r.actual_days}</b>/<span style={{ color: '#9ca3af' }}>{r.standard_days}</span>
+            <b>{r.actual_days}</b>/<span style={{ color: 'var(--text-muted)' }}>{r.standard_days}</span>
           </span>
         </Tooltip>
       ),
@@ -569,7 +569,7 @@ export default function PayrollTable() {
       sorter: (a, b) => (a.ot_pay || 0) - (b.ot_pay || 0),
       render: (_, r) => {
         const total = r.ot_pay;
-        if (!total) return <span style={{ color: '#d1d5db' }}>–</span>;
+        if (!total) return <span style={{ color: 'var(--text-muted)' }}>–</span>;
         return (
           <Tooltip title={
             <div>
@@ -578,7 +578,7 @@ export default function PayrollTable() {
               {r.ot_hol > 0 && <div>TC Lễ ({r.ot_hol}h): {fmt(r.ot_pay_hol)}</div>}
             </div>
           }>
-            <span style={{ fontSize: 12, color: '#7c3aed', fontWeight: 600 }}>{fmt(total)}</span>
+            <span style={{ fontSize: 12, color: 'var(--hl-purple)', fontWeight: 600 }}>{fmt(total)}</span>
           </Tooltip>
         );
       },
@@ -587,42 +587,42 @@ export default function PayrollTable() {
       title: 'P.Cấp',
       dataIndex: 'fixed_allowance',
       width: 95,
-      render: (v) => v ? <span style={{ fontSize: 12 }}>{fmt(v)}</span> : <span style={{ color: '#d1d5db' }}>–</span>,
+      render: (v) => v ? <span style={{ fontSize: 12 }}>{fmt(v)}</span> : <span style={{ color: 'var(--text-muted)' }}>–</span>,
       sorter: (a, b) => (a.fixed_allowance || 0) - (b.fixed_allowance || 0),
     },
     {
       title: 'Tiền ăn',
       dataIndex: 'meal_allowance',
       width: 95,
-      render: (v) => v ? <span style={{ fontSize: 12, color: '#10b981' }}>{fmt(v)}</span> : <span style={{ color: '#d1d5db' }}>–</span>,
+      render: (v) => v ? <span style={{ fontSize: 12, color: 'var(--hl-green)', fontWeight: 600 }}>{fmt(v)}</span> : <span style={{ color: 'var(--text-muted)' }}>–</span>,
       sorter: (a, b) => (a.meal_allowance || 0) - (b.meal_allowance || 0),
     },
     {
       title: 'PC đêm',
       dataIndex: 'night_allowance',
       width: 90,
-      render: (v) => v ? <span style={{ fontSize: 12, color: '#7c3aed' }}>{fmt(v)}</span> : <span style={{ color: '#d1d5db' }}>–</span>,
+      render: (v) => v ? <span style={{ fontSize: 12, color: 'var(--hl-purple)', fontWeight: 600 }}>{fmt(v)}</span> : <span style={{ color: 'var(--text-muted)' }}>–</span>,
       sorter: (a, b) => (a.night_allowance || 0) - (b.night_allowance || 0),
     },
     {
       title: 'TỔNG GỘP',
       dataIndex: 'gross',
       width: 120,
-      render: (v) => <span style={{ fontWeight: 700, fontSize: 12, color: '#1e40af' }}>{fmt(v)}</span>,
+      render: (v) => <span style={{ fontWeight: 700, fontSize: 12, color: 'var(--brand-primary)' }}>{fmt(v)}</span>,
       sorter: (a, b) => (a.gross || 0) - (b.gross || 0),
     },
     {
       title: 'BHXH',
       dataIndex: 'bhxh',
       width: 100,
-      render: (v) => <span style={{ fontSize: 12, color: '#ef4444' }}>{fmt(v)}</span>,
+      render: (v) => <span style={{ fontSize: 12, color: 'var(--hl-red)' }}>{fmt(v)}</span>,
       sorter: (a, b) => (a.bhxh || 0) - (b.bhxh || 0),
     },
     {
       title: 'Công đoàn',
       dataIndex: 'union_fee',
       width: 90,
-      render: (v) => v ? <span style={{ fontSize: 12, color: '#f59e0b' }}>{fmt(v)}</span> : <span style={{ color: '#d1d5db' }}>–</span>,
+      render: (v) => v ? <span style={{ fontSize: 12, color: 'var(--hl-orange)', fontWeight: 600 }}>{fmt(v)}</span> : <span style={{ color: 'var(--text-muted)' }}>–</span>,
       sorter: (a, b) => (a.union_fee || 0) - (b.union_fee || 0),
     },
     {
@@ -632,7 +632,7 @@ export default function PayrollTable() {
       sorter: (a, b) => (a.tncn || 0) - (b.tncn || 0),
       render: (v, r) => (
         <Tooltip title={r.taxable > 0 ? `Thu nhập chịu thuế: ${fmt(r.taxable)}đ` : 'Không đủ ngưỡng thuế'}>
-          {v ? <span style={{ fontSize: 12, color: '#ef4444', fontWeight: 600 }}>{fmt(v)}</span> : <Tag color="default" style={{ fontSize: 10 }}>Miễn</Tag>}
+          {v ? <span style={{ fontSize: 12, color: 'var(--hl-red)', fontWeight: 600 }}>{fmt(v)}</span> : <Tag color="default" style={{ fontSize: 10 }}>Miễn</Tag>}
         </Tooltip>
       ),
     },
@@ -646,7 +646,7 @@ export default function PayrollTable() {
       title: 'Tạm ứng',
       dataIndex: 'advance',
       width: 95,
-      render: (v) => v ? <span style={{ fontSize: 12, color: '#f97316' }}>{fmt(v)}</span> : <span style={{ color: '#d1d5db' }}>–</span>,
+      render: (v) => v ? <span style={{ fontSize: 12, color: 'var(--hl-orange)' }}>{fmt(v)}</span> : <span style={{ color: 'var(--text-muted)' }}>–</span>,
       sorter: (a, b) => (a.advance || 0) - (b.advance || 0),
     },
     {
@@ -654,7 +654,7 @@ export default function PayrollTable() {
       dataIndex: 'net',
       width: 120,
       fixed: 'right',
-      render: (v) => <span style={{ fontWeight: 800, fontSize: 13, color: '#059669' }}>{fmt(v)}</span>,
+      render: (v) => <span style={{ fontWeight: 800, fontSize: 13, color: 'var(--hl-green)' }}>{fmt(v)}</span>,
       sorter: (a, b) => (a.net || 0) - (b.net || 0),
     },
     {
@@ -892,7 +892,7 @@ export default function PayrollTable() {
       dataIndex: 'employee_code',
       width: 70,
       fixed: 'left',
-      render: (v) => <span style={{ fontWeight: 600, color: '#276EF1' }}>{v}</span>,
+      render: (v) => <span style={{ fontWeight: 600, color: 'var(--brand-primary)' }}>{v}</span>,
     },
     {
       title: 'Họ tên',
@@ -934,7 +934,7 @@ export default function PayrollTable() {
       dataIndex: 'ot_hours',
       width: 90,
       align: 'center',
-      render: (_, r) => <span style={{ fontWeight: 600, color: '#4b5563' }}>{getDisplayedActualOtHours(r)}</span>,
+      render: (_, r) => <span style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>{getDisplayedActualOtHours(r)}</span>,
     },
     {
       title: 'Duyệt',
@@ -1007,10 +1007,10 @@ export default function PayrollTable() {
             </Tag>
           </h2>
           <div className="emp-stats">
-            <div className="emp-stat-chip"><b style={{ color: '#1e40af' }}>{fmt(totals.gross)}</b> đ tổng gộp</div>
-            <div className="emp-stat-chip"><b style={{ color: '#ef4444' }}>{fmt(totals.bhxh)}</b> đ BHXH</div>
-            <div className="emp-stat-chip"><b style={{ color: '#ef4444' }}>{fmt(totals.tncn)}</b> đ TNCN</div>
-            <div className="emp-stat-chip" style={{ fontWeight: 700, color: '#059669' }}><b>{fmt(totals.net)}</b> đ thực lĩnh</div>
+            <div className="emp-stat-chip"><b style={{ color: 'var(--brand-primary)' }}>{fmt(totals.gross)}</b> đ tổng gộp</div>
+            <div className="emp-stat-chip"><b style={{ color: 'var(--hl-red)' }}>{fmt(totals.bhxh)}</b> đ BHXH</div>
+            <div className="emp-stat-chip"><b style={{ color: 'var(--hl-red)' }}>{fmt(totals.tncn)}</b> đ TNCN</div>
+            <div className="emp-stat-chip" style={{ fontWeight: 700, color: 'var(--hl-green)' }}><b>{fmt(totals.net)}</b> đ thực lĩnh</div>
           </div>
         </div>
         {!isWorker && (
@@ -1019,7 +1019,6 @@ export default function PayrollTable() {
               type="primary"
               icon={<DownloadOutlined />}
               onClick={handleExportDetailExcel}
-              style={{ background: '#276EF1', borderColor: '#276EF1' }}
               size="middle"
             >
               Xuất Excel chi tiết
@@ -1059,7 +1058,7 @@ export default function PayrollTable() {
             />
           </>
         )}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#6b7280' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--text-secondary)' }}>
           <span>PC đêm:</span>
           <InputNumber
             value={nightRate}
@@ -1080,9 +1079,9 @@ export default function PayrollTable() {
             Duyệt tăng ca thực tế
           </Button>
         )}
-        <div style={{ marginLeft: 'auto', fontSize: 12, color: '#6b7280' }}>
+        <div style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--text-muted)' }}>
           {isWorker ? 'Nhấp dòng lương để xem/in phiếu chi tiết' : 'Nhấp tên nhân viên để xem phiếu lương'}
-          {isAdmin && !isLocked && <span style={{ marginLeft: 8, color: '#6366f1' }}>· Nhấp L.Cơ bản để sửa</span>}
+          {isAdmin && !isLocked && <span style={{ marginLeft: 8, color: 'var(--brand-primary)' }}>· Nhấp L.Cơ bản để sửa</span>}
         </div>
       </div>
 
@@ -1099,22 +1098,22 @@ export default function PayrollTable() {
             bordered
             summary={() => isWorker ? null : (
               <Table.Summary fixed>
-                <Table.Summary.Row style={{ background: '#f0f4ff', fontWeight: 700 }}>
+                <Table.Summary.Row style={{ fontWeight: 700 }}>
                   <Table.Summary.Cell index={0} colSpan={2} fixed="left">TỔNG CỘNG ({payrollRows.length} NV)</Table.Summary.Cell>
-                  <Table.Summary.Cell index={2}>{fmt(payrollRows.reduce((s, r) => s + r.base_salary, 0))}</Table.Summary.Cell>
+                  <Table.Summary.Cell index={2}>{fmt(payrollRows.reduce((s, r) => s + (Number(r.base_salary) || 0), 0))}</Table.Summary.Cell>
                   <Table.Summary.Cell index={3} />
                   <Table.Summary.Cell index={4}>{fmt(totals.salary_from_days)}</Table.Summary.Cell>
                   <Table.Summary.Cell index={5}>{fmt(totals.ot_pay)}</Table.Summary.Cell>
                   <Table.Summary.Cell index={6}>{fmt(totals.fixed_allowance)}</Table.Summary.Cell>
-                  <Table.Summary.Cell index={7}><span style={{ color: '#10b981' }}>{fmt(totals.meal_allowance)}</span></Table.Summary.Cell>
-                  <Table.Summary.Cell index={8}><span style={{ color: '#7c3aed' }}>{fmt(totals.night_allowance)}</span></Table.Summary.Cell>
-                  <Table.Summary.Cell index={9}><span style={{ color: '#1e40af', fontWeight: 800 }}>{fmt(totals.gross)}</span></Table.Summary.Cell>
-                  <Table.Summary.Cell index={10}><span style={{ color: '#ef4444' }}>{fmt(totals.bhxh)}</span></Table.Summary.Cell>
+                  <Table.Summary.Cell index={7}><span style={{ color: 'var(--hl-green)' }}>{fmt(totals.meal_allowance)}</span></Table.Summary.Cell>
+                  <Table.Summary.Cell index={8}><span style={{ color: 'var(--hl-purple)' }}>{fmt(totals.night_allowance)}</span></Table.Summary.Cell>
+                  <Table.Summary.Cell index={9}><span style={{ color: 'var(--brand-primary)', fontWeight: 800 }}>{fmt(totals.gross)}</span></Table.Summary.Cell>
+                  <Table.Summary.Cell index={10}><span style={{ color: 'var(--hl-red)' }}>{fmt(totals.bhxh)}</span></Table.Summary.Cell>
                   <Table.Summary.Cell index={11}>{fmt(totals.union_fee)}</Table.Summary.Cell>
-                  <Table.Summary.Cell index={12}><span style={{ color: '#ef4444' }}>{fmt(totals.tncn)}</span></Table.Summary.Cell>
+                  <Table.Summary.Cell index={12}><span style={{ color: 'var(--hl-red)' }}>{fmt(totals.tncn)}</span></Table.Summary.Cell>
                   <Table.Summary.Cell index={13} />
                   <Table.Summary.Cell index={14}>{fmt(totals.advance)}</Table.Summary.Cell>
-                  <Table.Summary.Cell index={15} fixed="right"><span style={{ color: '#059669', fontWeight: 800 }}>{fmt(totals.net)}</span></Table.Summary.Cell>
+                  <Table.Summary.Cell index={15} fixed="right"><span style={{ color: 'var(--hl-green)', fontWeight: 800 }}>{fmt(totals.net)}</span></Table.Summary.Cell>
                   <Table.Summary.Cell index={16} fixed="right" />
                 </Table.Summary.Row>
               </Table.Summary>

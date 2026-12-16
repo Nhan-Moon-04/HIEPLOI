@@ -172,6 +172,8 @@ async def import_schedule(
     import openpyxl
 
     content = await file.read()
+    from app.utils.security_guards import validate_upload_bytes, EXCEL_ONLY_EXTENSIONS, MAX_EXCEL_UPLOAD_BYTES
+    validate_upload_bytes(content, file.filename, EXCEL_ONLY_EXTENSIONS, MAX_EXCEL_UPLOAD_BYTES)
     wb = openpyxl.load_workbook(BytesIO(content), data_only=True)
 
     target_sheet = None
@@ -504,6 +506,8 @@ async def import_actual_overtime(
     await check_month_locked(db, month_key)
     
     content = await file.read()
+    from app.utils.security_guards import validate_upload_bytes, EXCEL_ONLY_EXTENSIONS, MAX_EXCEL_UPLOAD_BYTES
+    validate_upload_bytes(content, file.filename, EXCEL_ONLY_EXTENSIONS, MAX_EXCEL_UPLOAD_BYTES)
     try:
         import openpyxl
         wb = openpyxl.load_workbook(BytesIO(content), data_only=True)

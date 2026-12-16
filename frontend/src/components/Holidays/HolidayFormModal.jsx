@@ -111,7 +111,7 @@ export default function HolidayFormModal({ visible, onClose, holiday, onSaveSucc
       okText={holiday ? 'Cập nhật' : 'Tạo mới'}
       cancelText="Hủy"
       width={600}
-      destroyOnClose
+      destroyOnHidden
     >
       <Form
         form={form}

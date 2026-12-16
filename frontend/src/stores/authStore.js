@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import api from '../api/client';
+import api, { clearAuthStorage } from '../api/client';
 
 const getOrCreateDeviceId = () => {
   let devId = localStorage.getItem('device_id');
@@ -10,8 +10,17 @@ const getOrCreateDeviceId = () => {
   return devId;
 };
 
+const safeParseUser = () => {
+  try {
+    return JSON.parse(localStorage.getItem('user') || 'null');
+  } catch {
+    localStorage.removeItem('user');
+    return null;
+  }
+};
+
 const useAuthStore = create((set, get) => ({
-  user: JSON.parse(localStorage.getItem('user') || 'null'),
+  user: safeParseUser(),
   isAuthenticated: !!localStorage.getItem('access_token'),
   sessionId: localStorage.getItem('session_id') || null,
   loading: false,
@@ -21,14 +30,14 @@ const useAuthStore = create((set, get) => ({
     try {
       const deviceId = getOrCreateDeviceId();
       const res = await api.post('/auth/login', {
-        username,
+        username: String(username || '').trim(),
         password,
         device_id: deviceId,
         ...(deviceName ? { device_name: deviceName } : {}),
       });
       const data = res.data;
 
-      // OTP required — IP lạ
+      // OTP required — thiết bị / IP lạ
       if (data.otp_required) {
         set({ loading: false });
         return {
@@ -50,19 +59,60 @@ const useAuthStore = create((set, get) => ({
       return { success: true };
     } catch (err) {
       set({ loading: false });
-      const detail = err.response?.data?.detail || 'Đăng nhập thất bại';
+      const status = err.response?.status;
       const headers = err.response?.headers || {};
-      // Lockout: HTTP 429
-      if (err.response?.status === 429) {
-        const lockoutSecs = parseInt(headers['x-lockout-seconds'] || '900');
-        return { success: false, error: detail, lockout_seconds: lockoutSecs };
+      const detail = err.response?.data?.detail || err.friendlyMessage || 'Đăng nhập thất bại. Vui lòng thử lại.';
+
+      // Không có phản hồi HTTP (mất mạng / timeout / VPS không phản hồi)
+      if (!err.response) {
+        return {
+          success: false,
+          errorType: 'network',
+          error: detail,
+        };
       }
-      // Cảnh báo số lần còn lại
-      const remaining = headers['x-attempts-remaining'];
-      if (remaining !== undefined) {
-        return { success: false, error: detail, attempts_remaining: parseInt(remaining) };
+
+      // HTTP 429: khóa tài khoản do sai quá số lần hoặc rate limit IP
+      if (status === 429) {
+        const rawLock = headers['x-lockout-seconds'] ?? headers['retry-after'];
+        const parsedLock = parseInt(rawLock, 10);
+        const lockoutSecs = Number.isFinite(parsedLock) && parsedLock > 0 ? parsedLock : 60;
+        const isAccountLock = headers['x-lockout-seconds'] !== undefined;
+        return {
+          success: false,
+          errorType: isAccountLock ? 'locked' : 'rate_limit',
+          error: detail,
+          lockout_seconds: lockoutSecs,
+        };
       }
-      return { success: false, error: detail };
+
+      // HTTP 403: tài khoản bị vô hiệu hóa
+      if (status === 403) {
+        return {
+          success: false,
+          errorType: 'inactive',
+          error: detail,
+        };
+      }
+
+      // HTTP 401: sai tên đăng nhập / mật khẩu
+      if (status === 401) {
+        const rawRemaining = headers['x-attempts-remaining'];
+        const parsedRem = rawRemaining !== undefined ? parseInt(rawRemaining, 10) : undefined;
+        return {
+          success: false,
+          errorType: 'credentials',
+          error: detail,
+          attempts_remaining: Number.isFinite(parsedRem) ? parsedRem : undefined,
+        };
+      }
+
+      // HTTP 422 / 5xx
+      return {
+        success: false,
+        errorType: status >= 500 ? 'server' : 'validation',
+        error: detail,
+      };
     }
   },
 
@@ -79,12 +129,10 @@ const useAuthStore = create((set, get) => ({
   logout: async () => {
     try {
       await api.post('/auth/logout');
-    } catch (_) {}
-    const deviceId = localStorage.getItem('device_id');
-    localStorage.clear();
-    if (deviceId) {
-      localStorage.setItem('device_id', deviceId);
+    } catch {
+      // ignore network failure on logout
     }
+    clearAuthStorage();
     set({ user: null, isAuthenticated: false, sessionId: null });
   },
 
@@ -101,7 +149,7 @@ const useAuthStore = create((set, get) => ({
       set({ user: updatedUser });
       return { success: true };
     } catch (err) {
-      return { success: false, error: err.response?.data?.detail || 'Cập nhật thất bại' };
+      return { success: false, error: err.response?.data?.detail || err.friendlyMessage || 'Cập nhật thất bại' };
     }
   },
 
@@ -114,7 +162,7 @@ const useAuthStore = create((set, get) => ({
       });
       return { success: true, message: res.data?.detail };
     } catch (err) {
-      return { success: false, error: err.response?.data?.detail || 'Đổi mật khẩu thất bại' };
+      return { success: false, error: err.response?.data?.detail || err.friendlyMessage || 'Đổi mật khẩu thất bại' };
     }
   },
 
@@ -129,7 +177,7 @@ const useAuthStore = create((set, get) => ({
       set({ user: updatedUser });
       return { success: true };
     } catch (err) {
-      return { success: false, error: err.response?.data?.detail || 'Thiết lập tài khoản thất bại' };
+      return { success: false, error: err.response?.data?.detail || err.friendlyMessage || 'Thiết lập tài khoản thất bại' };
     }
   },
 
@@ -139,7 +187,7 @@ const useAuthStore = create((set, get) => ({
       const res = await api.get('/auth/sessions');
       return { success: true, data: res.data };
     } catch (err) {
-      return { success: false, error: err.response?.data?.detail || 'Không lấy được danh sách phiên' };
+      return { success: false, error: err.response?.data?.detail || err.friendlyMessage || 'Không lấy được danh sách phiên' };
     }
   },
 
@@ -148,7 +196,7 @@ const useAuthStore = create((set, get) => ({
       await api.delete(`/auth/sessions/${sessionId}`);
       return { success: true };
     } catch (err) {
-      return { success: false, error: err.response?.data?.detail || 'Thu hồi phiên thất bại' };
+      return { success: false, error: err.response?.data?.detail || err.friendlyMessage || 'Thu hồi phiên thất bại' };
     }
   },
 
@@ -157,7 +205,7 @@ const useAuthStore = create((set, get) => ({
       const res = await api.delete('/auth/sessions');
       return { success: true, message: res.data?.detail };
     } catch (err) {
-      return { success: false, error: err.response?.data?.detail || 'Thất bại' };
+      return { success: false, error: err.response?.data?.detail || err.friendlyMessage || 'Thất bại' };
     }
   },
 }));

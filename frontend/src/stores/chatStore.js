@@ -16,6 +16,8 @@ const useChatStore = create((set, get) => ({
   unreadTotal: 0,
   ws: null,
   wsConnected: false,
+  _wsRetries: 0,
+  _wsReconnectTimer: null,
   loading: false,
   messagesLoading: false,
   chattableUsers: [],
@@ -36,7 +38,8 @@ const useChatStore = create((set, get) => ({
     const ws = new WebSocket(wsUrl);
 
     ws.onopen = () => {
-      set({ wsConnected: true });
+      set({ wsConnected: true, _wsRetries: 0 });
+      clearTimeout(get()._wsReconnectTimer);
       console.log('[Chat WS] Connected');
       // Ping mỗi 30s để giữ connection
       ws._pingInterval = setInterval(() => {
@@ -58,26 +61,31 @@ const useChatStore = create((set, get) => ({
     ws.onclose = (e) => {
       set({ wsConnected: false });
       clearInterval(ws._pingInterval);
-      console.log('[Chat WS] Disconnected', e.code);
-      // Auto reconnect sau 3s (trừ khi chủ động disconnect)
-      if (e.code !== 4001 && e.code !== 1000) {
-        setTimeout(() => get().connectWS(), 3000);
+      // Auto reconnect với exponential backoff (tối đa 6 lần, dừng nếu đăng xuất/4001)
+      if (e.code !== 4001 && e.code !== 1000 && localStorage.getItem('access_token')) {
+        const retries = get()._wsRetries + 1;
+        if (retries <= 6) {
+          const delay = Math.min(30000, 3000 * Math.pow(2, retries - 1));
+          const timer = setTimeout(() => get().connectWS(), delay);
+          set({ _wsRetries: retries, _wsReconnectTimer: timer });
+        }
       }
     };
 
-    ws.onerror = (e) => {
-      console.error('[Chat WS] Error:', e);
+    ws.onerror = () => {
+      // Lỗi mạng WS được xử lý gọn tại onclose kèm backoff
     };
 
     set({ ws });
   },
 
   disconnectWS: () => {
+    clearTimeout(get()._wsReconnectTimer);
     const ws = get().ws;
     if (ws) {
       clearInterval(ws._pingInterval);
       ws.close(1000);
-      set({ ws: null, wsConnected: false });
+      set({ ws: null, wsConnected: false, _wsRetries: 0, _wsReconnectTimer: null });
     }
   },
 

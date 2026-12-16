@@ -6,6 +6,7 @@ import {
   SaveOutlined, MenuOutlined, SortAscendingOutlined
 } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { normalizeSearchText } from '../components/Common/PageShell';
 import api from '../api/client';
 import useAuthStore from '../stores/authStore';
 
@@ -248,27 +249,26 @@ export default function Departments() {
     });
   };
 
-  // Bộ lọc tìm kiếm
-  const filteredDepts = localDepts.filter(
-    (d) =>
-      d.name.toLowerCase().includes(search.toLowerCase()) ||
-      d.code.toLowerCase().includes(search.toLowerCase()) ||
-      (d.name_tw && d.name_tw.toLowerCase().includes(search.toLowerCase()))
-  );
+  // Bộ lọc tìm kiếm không dấu
+  const filteredDepts = localDepts.filter((d) => {
+    const q = normalizeSearchText(search);
+    if (!q) return true;
+    return normalizeSearchText(`${d.name} ${d.code} ${d.name_tw || ''} ${d.description || ''}`).includes(q);
+  });
 
-  // ─── NATIVE DRAG & DROP TRỰC TIẾP TRÊN BẢNG CHÍNH (TABLE ROWS DRAGGING) ──────
+  // ─── NATIVE DRAG & DROP TRỰC TIẾP TRÊN BẢNG CHÍNH (khóa khi đang lọc) ──────
   const onRow = (record, index) => {
-    if (!isAdminOrAccountant) return {};
+    if (!isAdminOrAccountant || search.trim()) return {};
     return {
       draggable: true,
       style: {
         cursor: 'grab',
-        opacity: draggedTableIdx === index ? 0.5 : 1,
-        background: draggedTableIdx === index 
-          ? '#f3f4f6' 
-          : dragOverTableIdx === index 
-            ? '#eff6ff' 
-            : 'inherit',
+        opacity: draggedTableIdx === index ? 0.55 : 1,
+        background: draggedTableIdx === index
+          ? 'var(--bg-subtle)'
+          : dragOverTableIdx === index
+            ? 'var(--row-selected)'
+            : undefined,
         transition: 'background 0.15s ease, opacity 0.15s ease',
       },
       onDragStart: (e) => {
@@ -339,18 +339,18 @@ export default function Departments() {
       title: 'Tên tiếng Việt',
       dataIndex: 'name',
       width: 240,
-      render: (name) => <span style={{ fontWeight: 600, color: '#1f2937' }}>{name}</span>,
+      render: (name) => <span style={{ fontWeight: 600, color: 'var(--text-main)' }}>{name}</span>,
     },
     {
       title: 'Tên tiếng Hoa',
       dataIndex: 'name_tw',
       width: 200,
-      render: (name_tw) => name_tw ? <span style={{ color: '#6b7280' }}>{name_tw}</span> : <span className="emp-dash">—</span>,
+      render: (name_tw) => name_tw ? <span style={{ color: 'var(--text-muted)' }}>{name_tw}</span> : <span className="emp-dash">—</span>,
     },
     {
       title: 'Mô tả',
       dataIndex: 'description',
-      render: (desc) => desc ? <span style={{ color: '#4b5563' }}>{desc}</span> : <span className="emp-dash">—</span>,
+      render: (desc) => desc ? <span style={{ color: 'var(--text-secondary)' }}>{desc}</span> : <span className="emp-dash">—</span>,
     },
     {
       title: 'Số nhân viên',
@@ -453,8 +453,8 @@ export default function Departments() {
               <span className="emp-stat-dot emp-stat-dot--blue" />
               Tổng số bộ phận: <strong>{depts.length}</strong>
             </div>
-            <div className="emp-stat-chip" style={{ background: '#f0fdf4', color: '#16a34a', border: '1px solid #bbf7d0' }}>
-              💡 Giữ biểu tượng ☰ và kéo thả trực tiếp để sắp xếp bộ phận
+            <div className="emp-stat-chip">
+              Giữ biểu tượng ☰ và kéo thả trực tiếp để sắp xếp bộ phận
             </div>
           </div>
         </div>
@@ -609,17 +609,16 @@ export default function Departments() {
         width={520}
         okText="Lưu thứ tự"
         cancelText="Hủy"
-        okButtonProps={{ 
-          icon: <SaveOutlined />, 
-          style: { background: '#276EF1', borderColor: '#276EF1' } 
-        }}
+        okButtonProps={{ icon: <SaveOutlined /> }}
       >
-        <p style={{ color: '#6b7280', fontSize: 12, margin: '8px 0 16px' }}>
-          💡 **Hướng dẫn**: Nhấp giữ biểu tượng ☰ và **kéo lên hoặc kéo xuống** để thay đổi vị trí nhân viên. Nhân viên nào đứng trước sẽ hiển thị trước trong bảng Tiền ăn và Excel!
+        <p style={{ color: 'var(--text-muted)', fontSize: 12.5, margin: '6px 0 14px' }}>
+          <b>Hướng dẫn:</b> Nhấp giữ biểu tượng ☰ và kéo lên/xuống để thay đổi vị trí nhân viên. Thứ tự này sẽ áp dụng cho bảng Tiền ăn và Excel.
         </p>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 400, overflowY: 'auto', padding: '4px' }}>
-          {reorderEmpsList.map((emp, index) => (
+          {reorderEmpsList.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>Bộ phận chưa có nhân viên.</div>
+          ) : reorderEmpsList.map((emp, index) => (
             <div
               key={emp.id}
               draggable
@@ -628,32 +627,13 @@ export default function Departments() {
               onDragLeave={() => setDragOverEmpIdx(null)}
               onDrop={(e) => handleDragEmpDrop(e, index)}
               onDragEnd={handleDragEmpEnd}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '10px 14px',
-                background: draggedEmpIdx === index 
-                  ? '#f3f4f6' 
-                  : dragOverEmpIdx === index 
-                    ? '#eff6ff' 
-                    : '#ffffff',
-                border: draggedEmpIdx === index 
-                  ? '2px dashed #276EF1' 
-                  : dragOverEmpIdx === index
-                    ? '2px dashed #276EF1'
-                    : '1px solid #e5e7eb',
-                borderRadius: '8px',
-                cursor: 'grab',
-                opacity: draggedEmpIdx === index ? 0.6 : 1,
-                boxShadow: (draggedEmpIdx === index || dragOverEmpIdx === index) ? 'none' : '0 1px 3px rgba(0,0,0,0.01)',
-                transition: 'background 0.2s, border-color 0.2s',
-              }}
+              className={`hl-drag-item${draggedEmpIdx === index ? ' hl-drag-item--dragging' : ''}${dragOverEmpIdx === index ? ' hl-drag-item--over' : ''}`}
+              style={{ justifyContent: 'space-between' }}
             >
               <Space size={12}>
-                <MenuOutlined style={{ color: '#9ca3af', cursor: 'grab' }} />
-                <span style={{ fontWeight: 600, color: '#276EF1' }}>{emp.employee_code}</span>
-                <span style={{ fontWeight: 500, color: '#374151' }}>{emp.full_name}</span>
+                <MenuOutlined style={{ color: 'var(--text-muted)', cursor: 'grab' }} />
+                <span style={{ fontWeight: 700, color: 'var(--brand-primary)' }}>#{emp.employee_code}</span>
+                <span style={{ fontWeight: 600, color: 'var(--text-main)' }}>{emp.full_name}</span>
               </Space>
 
               <Space size={4} draggable={false} onDragStart={(e) => e.stopPropagation()}>
@@ -695,13 +675,10 @@ export default function Departments() {
         width={520}
         okText="Lưu thứ tự"
         cancelText="Hủy"
-        okButtonProps={{ 
-          icon: <SaveOutlined />, 
-          style: { background: '#276EF1', borderColor: '#276EF1' } 
-        }}
+        okButtonProps={{ icon: <SaveOutlined /> }}
       >
-        <p style={{ color: '#6b7280', fontSize: 12, margin: '8px 0 16px' }}>
-          💡 **Hướng dẫn**: Nhấp giữ biểu tượng ☰ và **kéo lên hoặc kéo xuống** để thay đổi vị trí bộ phận. Bộ phận nào đứng trước sẽ hiển thị trước trong bảng Tiền ăn và Excel!
+        <p style={{ color: 'var(--text-muted)', fontSize: 12.5, margin: '6px 0 14px' }}>
+          <b>Hướng dẫn:</b> Nhấp giữ biểu tượng ☰ và kéo lên/xuống để thay đổi vị trí bộ phận. Bộ phận đứng trước sẽ hiển thị trước trong bảng Tiền ăn và Excel.
         </p>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 400, overflowY: 'auto', padding: '4px' }}>
@@ -714,33 +691,14 @@ export default function Departments() {
               onDragLeave={() => setDragOverDeptIdx(null)}
               onDrop={(e) => handleDragDeptDrop(e, index)}
               onDragEnd={handleDragDeptEnd}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '10px 14px',
-                background: draggedDeptIdx === index 
-                  ? '#f3f4f6' 
-                  : dragOverDeptIdx === index 
-                    ? '#eff6ff' 
-                    : '#ffffff',
-                border: draggedDeptIdx === index 
-                  ? '2px dashed #276EF1' 
-                  : dragOverDeptIdx === index
-                    ? '2px dashed #276EF1'
-                    : '1px solid #e5e7eb',
-                borderRadius: '8px',
-                cursor: 'grab',
-                opacity: draggedDeptIdx === index ? 0.6 : 1,
-                boxShadow: (draggedDeptIdx === index || dragOverDeptIdx === index) ? 'none' : '0 1px 3px rgba(0,0,0,0.01)',
-                transition: 'background 0.2s, border-color 0.2s',
-              }}
+              className={`hl-drag-item${draggedDeptIdx === index ? ' hl-drag-item--dragging' : ''}${dragOverDeptIdx === index ? ' hl-drag-item--over' : ''}`}
+              style={{ justifyContent: 'space-between' }}
             >
               <Space size={12}>
-                <MenuOutlined style={{ color: '#9ca3af', cursor: 'grab' }} />
-                <Tag color="blue" style={{ fontWeight: 600, borderRadius: 4 }}>{dept.code}</Tag>
-                <span style={{ fontWeight: 600, color: '#374151' }}>{dept.name}</span>
-                {dept.name_tw && <span style={{ color: '#9ca3af', fontSize: 12 }}>({dept.name_tw})</span>}
+                <MenuOutlined style={{ color: 'var(--text-muted)', cursor: 'grab' }} />
+                <Tag color="blue" style={{ fontWeight: 600, margin: 0 }}>{dept.code}</Tag>
+                <span style={{ fontWeight: 600, color: 'var(--text-main)' }}>{dept.name}</span>
+                {dept.name_tw && <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>({dept.name_tw})</span>}
               </Space>
 
               <Space size={4} draggable={false} onDragStart={(e) => e.stopPropagation()}>

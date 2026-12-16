@@ -11,6 +11,7 @@ from app.models.user import AppUser, UserRole
 from app.schemas.holiday import HolidayCreate, HolidayUpdate, HolidayResponse, HolidayBulkGenerate
 from app.middleware.auth import get_current_user, require_roles
 from app.utils.lock_helper import check_date_locked, check_month_locked
+from app.utils.audit_helper import log_audit
 
 router = APIRouter(prefix="/holidays", tags=["Holidays - Ngay Le"])
 
@@ -124,6 +125,7 @@ async def create_holiday(
             target_emp = HolidayTargetEmployee(holiday_id=holiday.id, employee_id=emp_id)
             db.add(target_emp)
 
+    await log_audit(db, "company_holidays", holiday.id, "CREATE", current_user.username, after_data={"date": holiday.holiday_date, "name": holiday.name, "scope": holiday.scope})
     await db.commit()
     await db.refresh(holiday)
 
@@ -166,6 +168,7 @@ async def update_holiday(
             delete(HolidayTargetEmployee).where(HolidayTargetEmployee.holiday_id == holiday_id)
         )
 
+    await log_audit(db, "company_holidays", holiday.id, "UPDATE", current_user.username, after_data={"date": holiday.holiday_date, "name": holiday.name, "scope": holiday.scope})
     await db.commit()
     await db.refresh(holiday)
 
@@ -195,6 +198,7 @@ async def toggle_holiday(
     await check_date_locked(db, holiday.holiday_date)
 
     holiday.is_active = not holiday.is_active
+    await log_audit(db, "company_holidays", holiday.id, "TOGGLE", current_user.username, after_data={"is_active": holiday.is_active, "date": holiday.holiday_date})
     await db.commit()
     await db.refresh(holiday)
 
@@ -223,6 +227,7 @@ async def delete_holiday(
 
     await check_date_locked(db, holiday.holiday_date)
 
+    await log_audit(db, "company_holidays", holiday.id, "DELETE", current_user.username, before_data={"date": holiday.holiday_date, "name": holiday.name})
     await db.delete(holiday)
     await db.commit()
     return {"message": f"Da xoa ngay le {holiday.holiday_date}"}

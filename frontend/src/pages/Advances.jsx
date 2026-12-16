@@ -8,6 +8,7 @@ import {
 } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import dayjs from 'dayjs';
+import { PageHeader, FilterToolbar, KpiGrid, KpiCard, normalizeSearchText } from '../components/Common/PageShell';
 import api from '../api/client';
 import useAuthStore from '../stores/authStore';
 
@@ -306,36 +307,38 @@ export default function Advances() {
     {
       title: 'Tổng ứng',
       dataIndex: 'total_amount',
-      width: 120,
-      render: (v) => <b style={{ color: '#374151' }}>{fmt(v)}</b>,
+      width: 130,
+      sorter: (a, b) => (a.total_amount || 0) - (b.total_amount || 0),
+      render: (v) => <b style={{ color: 'var(--text-main)' }}>{fmt(v)}</b>,
     },
     {
       title: 'Kế hoạch trả',
-      width: 130,
+      width: 135,
       render: (_, r) => r.repayment_months === 1
-        ? <span style={{ color: '#6b7280' }}>1 lần</span>
+        ? <span style={{ color: 'var(--text-muted)' }}>1 lần</span>
         : (
           <span>
             {r.repayment_months} tháng
             <br />
-            <span style={{ fontSize: 11, color: '#9ca3af' }}>{fmt(r.monthly_repayment)}/tháng</span>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{fmt(r.monthly_repayment)}/tháng</span>
           </span>
         ),
     },
     {
       title: 'Bắt đầu trừ',
       dataIndex: 'start_month',
-      width: 90,
+      width: 96,
       render: (v) => dayjs(v).format('MM/YYYY'),
     },
     {
-      title: 'Đã trả',
-      width: 110,
+      title: 'Đã trả / Còn lại',
+      width: 130,
+      sorter: (a, b) => (a.remaining || 0) - (b.remaining || 0),
       render: (_, r) => (
         <div>
-          <div style={{ color: '#10b981', fontWeight: 600 }}>{fmt(r.paid_amount)}</div>
-          <div style={{ fontSize: 11, color: '#9ca3af' }}>
-            Còn: <span style={{ color: r.remaining > 0 ? '#ef4444' : '#10b981' }}>{fmt(r.remaining)}</span>
+          <div style={{ color: 'var(--hl-green)', fontWeight: 700 }}>{fmt(r.paid_amount)}</div>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+            Còn: <span style={{ color: r.remaining > 0 ? 'var(--hl-red)' : 'var(--hl-green)', fontWeight: 600 }}>{fmt(r.remaining)}</span>
           </div>
         </div>
       ),
@@ -374,54 +377,45 @@ export default function Advances() {
   ];
 
   return (
-    <div style={{ padding: '20px 24px' }}>
-      {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-        <div>
-          <div style={{ fontSize: 20, fontWeight: 700, color: '#111827' }}>Quản lý Tạm ứng</div>
-          <div style={{ fontSize: 13, color: '#6b7280' }}>Theo dõi khoản ứng và kế hoạch trả lương</div>
-        </div>
-        {!isWorker && (
-          <Button type="primary" icon={<PlusOutlined />} style={{ background: '#276EF1' }}
-            onClick={() => setCreateOpen(true)}>
-            Tạo tạm ứng
-          </Button>
-        )}
-      </div>
+    <div className="hl-page">
+      <PageHeader
+        title="Quản lý tạm ứng"
+        subtitle="Theo dõi khoản ứng lương, lịch khấu trừ hàng tháng và dư nợ còn lại"
+        extra={
+          !isWorker && (
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
+              Tạo tạm ứng
+            </Button>
+          )
+        }
+      />
 
-      {/* Thống kê */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, marginBottom: 16 }}>
-        {[
-          { label: 'Số khoản ứng', value: stats.count, color: '#374151' },
-          { label: 'Tổng đã ứng', value: fmt(stats.total), color: '#276EF1' },
-          { label: 'Đã thu hồi', value: fmt(stats.paid), color: '#10b981' },
-          { label: 'Còn phải thu', value: fmt(stats.remaining), color: '#ef4444' },
-        ].map((s) => (
-          <div key={s.label} style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 8, padding: '12px 16px' }}>
-            <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 4 }}>{s.label}</div>
-            <div style={{ fontSize: 18, fontWeight: 700, color: s.color }}>{s.value}</div>
-          </div>
-        ))}
-      </div>
+      <KpiGrid cols={4}>
+        <KpiCard label="Số khoản ứng" value={stats.count} sub="Theo bộ lọc hiện tại" tone="blue" />
+        <KpiCard label="Tổng đã ứng" value={fmt(stats.total)} sub="Tổng giá trị giải ngân" tone="purple" />
+        <KpiCard label="Đã thu hồi" value={fmt(stats.paid)} sub="Đã khấu trừ qua lương" tone="green" />
+        <KpiCard label="Còn phải thu" value={fmt(stats.remaining)} sub="Dư nợ chưa tất toán" tone="red" />
+      </KpiGrid>
 
-      {/* Filter */}
-      <div style={{ display: 'flex', gap: 10, marginBottom: 14 }}>
+      <FilterToolbar>
         {!isWorker && (
           <Select
             allowClear
             placeholder="Lọc theo nhân viên"
-            style={{ width: 240 }}
+            style={{ width: 250 }}
             options={empOptions}
             value={filterEmp}
             onChange={setFilterEmp}
             showSearch
-            optionFilterProp="label"
+            filterOption={(input, option) =>
+              normalizeSearchText(option?.label || '').includes(normalizeSearchText(input))
+            }
           />
         )}
         <Select
           value={filterStatus}
           onChange={setFilterStatus}
-          style={{ width: 140 }}
+          style={{ width: 155 }}
           allowClear
           placeholder="Trạng thái"
         >
@@ -429,30 +423,36 @@ export default function Advances() {
           <Option value="completed">Hoàn thành</Option>
           <Option value="cancelled">Đã hủy</Option>
         </Select>
-      </div>
+        {(filterEmp || filterStatus) && (
+          <Button size="small" onClick={() => { setFilterEmp(null); setFilterStatus(undefined); }}>
+            Xóa lọc
+          </Button>
+        )}
+      </FilterToolbar>
 
-      {/* Table */}
-      <Table
-        dataSource={loans}
-        columns={columns}
-        rowKey="id"
-        loading={isLoading}
-        size="small"
-        scroll={{ x: 1000 }}
-        pagination={{ pageSize: 20, showSizeChanger: false }}
-        locale={{ emptyText: 'Không có khoản tạm ứng nào' }}
-        expandable={{
-          expandedRowRender: (r) => (
-            <Descriptions size="small" column={3} style={{ padding: '4px 24px' }}>
-              <Descriptions.Item label="Ghi chú">{r.notes || '–'}</Descriptions.Item>
-              <Descriptions.Item label="Ngày tạo">
-                {r.created_at ? dayjs(r.created_at).format('DD/MM/YYYY HH:mm') : '–'}
-              </Descriptions.Item>
-            </Descriptions>
-          ),
-          rowExpandable: (r) => !!r.notes,
-        }}
-      />
+      <div className="hl-surface-card">
+        <Table
+          dataSource={loans}
+          columns={columns}
+          rowKey="id"
+          loading={isLoading}
+          size="small"
+          scroll={{ x: 1000 }}
+          pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (t) => `Tổng ${t} khoản ứng` }}
+          locale={{ emptyText: 'Không có khoản tạm ứng nào' }}
+          expandable={{
+            expandedRowRender: (r) => (
+              <Descriptions size="small" column={3} style={{ padding: '4px 24px' }}>
+                <Descriptions.Item label="Ghi chú">{r.notes || '–'}</Descriptions.Item>
+                <Descriptions.Item label="Ngày tạo">
+                  {r.created_at ? dayjs(r.created_at).format('DD/MM/YYYY HH:mm') : '–'}
+                </Descriptions.Item>
+              </Descriptions>
+            ),
+            rowExpandable: (r) => !!r.notes,
+          }}
+        />
+      </div>
 
       {/* Modals */}
       <CreateLoanModal

@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { Modal, Table, Input, Button, Upload, Tag, Tooltip, Alert, Space, Typography, message, notification } from 'antd';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Modal, Table, Input, Select, Button, Upload, Tag, Tooltip, Alert, Space, Typography, message, notification } from 'antd';
 import {
   DownloadOutlined,
   UploadOutlined,
@@ -8,9 +8,11 @@ import {
   ThunderboltOutlined,
   CalendarOutlined,
   SwapOutlined,
+  SearchOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import api from '../../api/client';
+import { normalizeSearchText } from '../Common/PageShell';
 
 const { Text } = Typography;
 
@@ -22,6 +24,52 @@ export default function ForgotScanModal({ visible, onClose, monthKey, onSaveSucc
   const [timeInputs, setTimeInputs] = useState({});
   // Track which rows have been swapped (check-in ↔ check-out)
   const [swappedKeys, setSwappedKeys] = useState(new Set());
+  const [searchQuery, setSearchQuery] = useState('');
+  const [deptFilter, setDeptFilter] = useState(null);
+
+  const scanDepartments = useMemo(() => {
+    const s = new Set();
+    scans.forEach((r) => r.department && s.add(r.department));
+    return Array.from(s).sort();
+  }, [scans]);
+
+  const filteredScans = useMemo(() => {
+    const q = normalizeSearchText(searchQuery);
+    return scans.filter((r) => {
+      if (deptFilter && r.department !== deptFilter) return false;
+      if (q) {
+        const hay = normalizeSearchText(`${r.employee_code} ${r.full_name} ${r.department || ''} ${r.shift_code || ''}`);
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [scans, searchQuery, deptFilter]);
+
+  const fillAllSelectedDefault = () => {
+    const targets = selectedRowKeys.length > 0
+      ? filteredScans.filter((r) => selectedRowKeys.includes(`${r.work_date}_${r.employee_id}`))
+      : filteredScans;
+    let filled = 0;
+    const nextInputs = { ...timeInputs };
+    const nextKeys = new Set(selectedRowKeys);
+    targets.forEach((record) => {
+      if (!record.shift_start_end || record.shift_start_end === 'Chưa xếp ca') return;
+      const parts = record.shift_start_end.split(' - ');
+      if (parts.length !== 2) return;
+      const key = `${record.work_date}_${record.employee_id}`;
+      const { notes } = getEffectiveState(record, key);
+      nextInputs[key] = notes === 'Quên check in' ? parts[0].trim() : parts[1].trim();
+      nextKeys.add(key);
+      filled++;
+    });
+    if (filled === 0) {
+      message.warning('Không có dòng nào có giờ ca quy định để điền tự động');
+      return;
+    }
+    setTimeInputs(nextInputs);
+    setSelectedRowKeys(Array.from(nextKeys));
+    message.success(`Đã điền nhanh giờ quy định cho ${filled} dòng`);
+  };
 
   const fetchScans = async () => {
     if (!visible || !monthKey) return;
@@ -257,8 +305,8 @@ export default function ForgotScanModal({ visible, onClose, monthKey, onSaveSucc
       width: 150,
       render: (text, r) => (
         <div>
-          <div style={{ fontWeight: '600', color: '#1f2937' }}>{text}</div>
-          <div style={{ fontSize: '11px', color: '#9ca3af' }}>{r.department}</div>
+          <div style={{ fontWeight: '600', color: 'var(--text-main)' }}>{text}</div>
+          <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{r.department}</div>
         </div>
       )
     },
@@ -289,7 +337,7 @@ export default function ForgotScanModal({ visible, onClose, monthKey, onSaveSucc
       key: 'shift_start_end',
       width: 120,
       align: 'center',
-      render: text => <span style={{ color: '#4b5563', fontSize: '12px' }}>{text}</span>
+      render: text => <span style={{ color: 'var(--text-secondary)', fontSize: '12px' }}>{text}</span>
     },
     {
       title: 'Giờ vào',
@@ -335,9 +383,9 @@ export default function ForgotScanModal({ visible, onClose, monthKey, onSaveSucc
               icon={<SwapOutlined style={{ color: isSwapped ? '#f59e0b' : '#6b7280', fontSize: '14px' }} />}
               onClick={() => handleSwap(record, key)}
               style={{
-                background: isSwapped ? '#fef3c7' : 'transparent',
+                background: isSwapped ? 'var(--hl-orange-light)' : 'transparent',
                 borderRadius: '4px',
-                border: isSwapped ? '1px solid #fcd34d' : '1px solid transparent',
+                border: isSwapped ? '1px solid var(--hl-orange)' : '1px solid transparent',
               }}
             />
           </Tooltip>
@@ -401,7 +449,7 @@ export default function ForgotScanModal({ visible, onClose, monthKey, onSaveSucc
       onCancel={onClose}
       title={
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <CalendarOutlined style={{ color: '#276EF1' }} />
+          <CalendarOutlined style={{ color: 'var(--brand-primary)' }} />
           <span>Danh sách lỗi quên quẹt thẻ - Tháng {monthKey ? dayjs(monthKey).format('MM/YYYY') : ''}</span>
         </div>
       }
@@ -416,29 +464,13 @@ export default function ForgotScanModal({ visible, onClose, monthKey, onSaveSucc
           icon={<SaveOutlined />}
           onClick={handleQuickSave}
           loading={submitting}
-          style={{ background: '#10b981', borderColor: '#10b981' }}
+          disabled={selectedRowKeys.length === 0}
         >
-          Lưu nhanh
+          Lưu nhanh ({selectedRowKeys.length})
         </Button>
       ]}
-      bodyStyle={{ padding: '16px' }}
       className="forgot-scan-modal"
     >
-      <style>{`
-        .forgot-scan-modal .ant-modal-header {
-          border-bottom: 1px solid #f3f4f6;
-          padding: 16px 24px;
-        }
-        .forgot-scan-modal .ant-modal-footer {
-          border-top: 1px solid #f3f4f6;
-          padding: 16px 24px;
-        }
-        .forgot-scan-modal .ant-table-thead > tr > th {
-          background-color: #f9fafb;
-          font-weight: 600;
-        }
-      `}</style>
-
       <Space direction="vertical" style={{ width: '100%' }} size="middle">
         <Alert
           message={
@@ -457,22 +489,42 @@ export default function ForgotScanModal({ visible, onClose, monthKey, onSaveSucc
         />
 
         {/* Toolbar */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+          <Space wrap size={8}>
+            <Input
+              placeholder="Tìm mã NV, họ tên, ca..."
+              prefix={<SearchOutlined style={{ color: 'var(--text-muted)' }} />}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              allowClear
+              style={{ width: 220 }}
+            />
+            <Select
+              placeholder="Lọc bộ phận"
+              allowClear
+              value={deptFilter}
+              onChange={setDeptFilter}
+              style={{ width: 165 }}
+              options={scanDepartments.map((d) => ({ value: d, label: d }))}
+            />
             <Text type="secondary">
-              Tìm thấy <strong>{scans.length}</strong> trường hợp quên quẹt thẻ
+              <strong>{filteredScans.length}</strong> / {scans.length} trường hợp
               {swappedKeys.size > 0 && (
-                <Tag color="orange" style={{ marginLeft: 8 }}>
-                  {swappedKeys.size} đã đổi chiều
-                </Tag>
+                <Tag color="orange" style={{ marginLeft: 8 }}>{swappedKeys.size} đã đổi chiều</Tag>
               )}
             </Text>
-          </div>
-          <Space>
+          </Space>
+          <Space wrap size={8}>
+            <Button
+              icon={<ThunderboltOutlined />}
+              onClick={fillAllSelectedDefault}
+              disabled={filteredScans.length === 0}
+            >
+              Điền giờ ca {selectedRowKeys.length > 0 ? `(${selectedRowKeys.length} dòng)` : 'tất cả'}
+            </Button>
             <Button
               icon={<DownloadOutlined />}
               onClick={handleExportExcel}
-              style={{ borderRadius: '5px' }}
             >
               Tải Excel mẫu
             </Button>
@@ -484,7 +536,6 @@ export default function ForgotScanModal({ visible, onClose, monthKey, onSaveSucc
               <Button
                 icon={<UploadOutlined />}
                 type="dashed"
-                style={{ borderRadius: '5px' }}
                 loading={submitting}
               >
                 Nhập Excel kết quả
@@ -494,18 +545,19 @@ export default function ForgotScanModal({ visible, onClose, monthKey, onSaveSucc
         </div>
 
         <Table
-          dataSource={scans}
+          dataSource={filteredScans}
           columns={columns}
           rowKey={record => `${record.work_date}_${record.employee_id}`}
           rowSelection={{
             selectedRowKeys,
-            onChange: keys => setSelectedRowKeys(keys)
+            onChange: keys => setSelectedRowKeys(keys),
+            preserveSelectedRowKeys: true,
           }}
           loading={loading}
-          pagination={{ pageSize: 10, showSizeChanger: false }}
-          size="middle"
+          pagination={{ pageSize: 15, showSizeChanger: true }}
+          scroll={{ x: 1080, y: 380 }}
+          size="small"
           bordered
-          style={{ borderRadius: '6px', overflow: 'hidden' }}
         />
       </Space>
     </Modal>

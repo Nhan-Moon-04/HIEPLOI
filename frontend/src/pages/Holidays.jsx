@@ -1,9 +1,11 @@
-import { useState } from 'react';
-import { Table, Button, Modal, Switch, Space, message, Tag, Popconfirm, Tooltip, DatePicker } from 'antd';
-import { PlusOutlined, DeleteOutlined, CalendarOutlined, ThunderboltOutlined, UserAddOutlined, EditOutlined } from '@ant-design/icons';
+import { useState, useMemo } from 'react';
+import { Table, Button, Modal, Switch, Space, message, Tag, Popconfirm, Tooltip, DatePicker, Input } from 'antd';
+import { PlusOutlined, DeleteOutlined, CalendarOutlined, ThunderboltOutlined, UserAddOutlined, EditOutlined, SearchOutlined } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import dayjs from 'dayjs';
 import api from '../api/client';
+import useMonthStore from '../stores/monthStore';
+import { PageHeader, FilterToolbar, normalizeSearchText } from '../components/Common/PageShell';
 import HolidayExceptionsModal from '../components/Holidays/HolidayExceptionsModal';
 import HolidayFormModal from '../components/Holidays/HolidayFormModal';
 
@@ -12,7 +14,8 @@ const typeLabels = { national: 'Lễ quốc gia', company: 'Công ty', custom: '
 
 export default function Holidays() {
   const [genModal, setGenModal] = useState(false);
-  const [monthKey, setMonthKey] = useState(dayjs().format('YYYY-MM'));
+  const { monthKey, setMonthKey } = useMonthStore();
+  const [search, setSearch] = useState('');
   const qc = useQueryClient();
   const [selectedHoliday, setSelectedHoliday] = useState(null);
   const [exceptionModalVisible, setExceptionModalVisible] = useState(false);
@@ -33,6 +36,7 @@ export default function Holidays() {
       qc.invalidateQueries(['overtime']);
       qc.invalidateQueries(['meal-allowance']);
     },
+    onError: (e) => message.error(e.response?.data?.detail || 'Không thể cập nhật trạng thái ngày nghỉ'),
   });
 
   const delMut = useMutation({
@@ -44,6 +48,7 @@ export default function Holidays() {
       qc.invalidateQueries(['overtime']);
       qc.invalidateQueries(['meal-allowance']);
     },
+    onError: (e) => message.error(e.response?.data?.detail || 'Không thể xóa ngày nghỉ'),
   });
 
   const genMut = useMutation({
@@ -144,40 +149,57 @@ export default function Holidays() {
   ];
 
   const activeCount = holidays.filter((h) => h.is_active).length;
+  const filteredHolidays = useMemo(() => {
+    const q = normalizeSearchText(search);
+    if (!q) return holidays;
+    return holidays.filter((h) => normalizeSearchText(`${h.name} ${h.notes || ''} ${h.departments || ''}`).includes(q));
+  }, [holidays, search]);
 
   return (
-    <div>
-      <div className="page-head">
-        <div>
-          <h1><CalendarOutlined style={{ marginRight: 6 }} />Ngày OFF và Lễ</h1>
-          <div className="sub">
-            Tháng {dayjs(monthKey).format('M/YYYY')}: <b>{activeCount}</b> ngày nghỉ / <b>{holidays.length}</b> tổng số
-          </div>
-        </div>
-        <div style={{ display: 'flex', gap: 10 }}>
-          <DatePicker
-            picker="month"
-            value={dayjs(monthKey)}
-            onChange={(d) => d && setMonthKey(d.format('YYYY-MM'))}
-            format="[Tháng] M / YYYY"
-            style={{ width: 155 }}
-          />
-          <Button icon={<ThunderboltOutlined />} onClick={() => setGenModal(true)}>
-            Tạo lễ VN
-          </Button>
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => { setSelectedHoliday(null); setFormModalVisible(true); }}>
-            Thêm ngày nghỉ
-          </Button>
-        </div>
+    <div className="hl-page">
+      <PageHeader
+        title="Ngày OFF & Lễ"
+        subtitle={`Tháng ${dayjs(monthKey).format('MM/YYYY')}: ${activeCount} ngày đang áp dụng nghỉ / ${holidays.length} tổng số`}
+        extra={
+          <>
+            <Button icon={<ThunderboltOutlined />} onClick={() => setGenModal(true)}>
+              Tạo lễ VN
+            </Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => { setSelectedHoliday(null); setFormModalVisible(true); }}>
+              Thêm ngày nghỉ
+            </Button>
+          </>
+        }
+      />
+
+      <FilterToolbar>
+        <DatePicker
+          picker="month"
+          value={dayjs(monthKey)}
+          onChange={(d) => d && setMonthKey(d.format('YYYY-MM'))}
+          format="[Tháng] MM/YYYY"
+          style={{ width: 155 }}
+          allowClear={false}
+        />
+        <Input
+          placeholder="Tìm tên ngày lễ, bộ phận, ghi chú..."
+          prefix={<SearchOutlined style={{ color: 'var(--text-muted)' }} />}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          allowClear
+          style={{ width: 250 }}
+        />
+      </FilterToolbar>
+
+      <div className="hl-notice-bar">
+        <span>
+          <b>Lưu ý:</b> Khi ngày nghỉ <b>BẬT Nghỉ</b> (đỏ) = Áp dụng quy tắc nghỉ theo phạm vi cấu hình.
+          Khi <b>TẮT Nghỉ</b> (xanh) = Đi làm bình thường, chấm công không bị ảnh hưởng.
+        </span>
       </div>
 
-      <div style={{ background: '#fffbe6', border: '1px solid #ffe58f', borderRadius: 8, padding: '10px 16px', marginBottom: 16, fontSize: 12, color: '#8c6d1f' }}>
-        <b>Lưu ý:</b> Khi ngày nghỉ <b>BẬT Nghỉ</b> (Màu đỏ) = Áp dụng quy tắc nghỉ (tùy thuộc vào phạm vi & thời lượng cấu hình). 
-        Khi <b>TẮT Nghỉ</b> (Màu xanh) = Đi làm bình thường, dữ liệu chấm công không bị ảnh hưởng bởi ngày nghỉ.
-      </div>
-
-      <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-        <Table columns={columns} dataSource={holidays} rowKey="id" loading={isLoading}
+      <div className="hl-surface-card">
+        <Table columns={columns} dataSource={filteredHolidays} rowKey="id" loading={isLoading}
           size="small" pagination={false} scroll={{ x: 1000 }}
           locale={{ emptyText: 'Chưa có ngày lễ nào trong tháng này' }} />
       </div>

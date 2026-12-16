@@ -1,16 +1,16 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Badge } from 'antd';
 import {
   AppstoreOutlined, TeamOutlined, ClockCircleOutlined, ScheduleOutlined,
   CalendarOutlined, DollarOutlined, FileTextOutlined, SafetyOutlined,
   BankOutlined, ImportOutlined, AuditOutlined, SettingOutlined, RiseOutlined,
   UsergroupAddOutlined, UserSwitchOutlined, DownOutlined, MessageOutlined,
+  MenuFoldOutlined, MenuUnfoldOutlined,
 } from '@ant-design/icons';
 import useAuthStore from '../../stores/authStore';
 import useChatStore from '../../stores/chatStore';
 
-const sections = [
+export const SIDEBAR_SECTIONS = [
   {
     group: 'TỔNG QUAN',
     items: [
@@ -53,16 +53,16 @@ const sections = [
     group: 'HỆ THỐNG',
     roles: ['admin'],
     items: [
-      { key: '/holidays',        icon: <CalendarOutlined />,     label: 'Ngày OFF & Lễ', roles: ['admin'] },
-      { key: '/import-export',   icon: <ImportOutlined />,       label: 'Import / Export', roles: ['admin'] },
-      { key: '/audit',           icon: <AuditOutlined />,        label: 'Nhật ký', roles: ['admin'] },
-      { key: '/user-management', icon: <UserSwitchOutlined />,   label: 'Quản lý user', roles: ['admin'] },
-      { key: '/settings',        icon: <SettingOutlined />,      label: 'Cài đặt', roles: ['admin'] },
+      { key: '/holidays', icon: <CalendarOutlined />, label: 'Ngày OFF & Lễ', roles: ['admin'] },
+      { key: '/import-export', icon: <ImportOutlined />, label: 'Import / Export', roles: ['admin'] },
+      { key: '/audit', icon: <AuditOutlined />, label: 'Nhật ký', roles: ['admin'] },
+      { key: '/user-management', icon: <UserSwitchOutlined />, label: 'Quản lý người dùng', roles: ['admin'] },
+      { key: '/settings', icon: <SettingOutlined />, label: 'Cài đặt', roles: ['admin'] },
     ],
   },
 ];
 
-export default function Sidebar({ collapsed }) {
+export default function Sidebar({ collapsed, onToggleCollapse, isMobile = false }) {
   const navigate = useNavigate();
   const location = useLocation();
   const { hasRole } = useAuthStore();
@@ -70,7 +70,7 @@ export default function Sidebar({ collapsed }) {
   const loadUnreadCount = useChatStore((s) => s.loadUnreadCount);
   const connectWS = useChatStore((s) => s.connectWS);
 
-  // Load unread count on mount + mỗi 30s
+  // Load unread count on mount + mỗi 30s (giữ nguyên 100% cơ chế gốc)
   useEffect(() => {
     loadUnreadCount();
     connectWS();
@@ -83,12 +83,11 @@ export default function Sidebar({ collapsed }) {
     'NHÂN SỰ': true,
     'LƯƠNG & THUẾ': true,
     'CÔNG ĐOÀN': true,
-    'HỆ THỐNG': false, // default collapsed for system group as requested
+    'HỆ THỐNG': false,
   });
 
   useEffect(() => {
-    // Automatically expand the group containing the active item
-    const activeGroup = sections.find((sec) =>
+    const activeGroup = SIDEBAR_SECTIONS.find((sec) =>
       sec.items.some((item) => location.pathname === item.key || location.pathname.startsWith(item.key + '/'))
     );
     if (activeGroup) {
@@ -107,19 +106,31 @@ export default function Sidebar({ collapsed }) {
   };
 
   return (
-    <div className={`sb ${collapsed ? 'sb--col' : ''}`}>
-      <div className="sb-logo" onClick={() => navigate('/dashboard')}>
-        <div className="sb-logo-badge">HL</div>
+    <aside className={`sb ${collapsed ? 'sb--col' : ''}`} aria-label="Điều hướng chính">
+      <div
+        className="sb-logo"
+        role="button"
+        tabIndex={0}
+        onClick={() => navigate('/dashboard')}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            navigate('/dashboard');
+          }
+        }}
+        title="Trang chủ Hiệp Lợi HR"
+      >
+        <div className="sb-logo-badge" translate="no">HL</div>
         {!collapsed && (
           <div className="sb-logo-text">
-            <div className="sb-logo-name">Hiep Loi</div>
-            <div className="sb-logo-sub">Quản lý nhân sự</div>
+            <div className="sb-logo-name" translate="no">Hiệp Lợi HR</div>
+            <div className="sb-logo-sub">Nhân sự · Chấm công · Lương</div>
           </div>
         )}
       </div>
 
-      <div className="sb-nav">
-        {sections.map((sec) => {
+      <nav className="sb-nav">
+        {SIDEBAR_SECTIONS.map((sec) => {
           if (sec.roles && !sec.roles.some((r) => hasRole(r))) return null;
 
           const visibleItems = sec.items.filter((item) => {
@@ -134,47 +145,72 @@ export default function Sidebar({ collapsed }) {
           return (
             <div key={sec.group} className="sb-section">
               {!collapsed && (
-                <div className="sb-group" onClick={() => toggleGroup(sec.group)}>
+                <button
+                  type="button"
+                  className="sb-group"
+                  onClick={() => toggleGroup(sec.group)}
+                  aria-expanded={isExpanded}
+                >
                   <span>{sec.group}</span>
-                  <DownOutlined className={`sb-group-arrow ${!isExpanded ? 'sb-group-arrow--collapsed' : ''}`} />
-                </div>
+                  <DownOutlined
+                    aria-hidden="true"
+                    className={`sb-group-arrow ${!isExpanded ? 'sb-group-arrow--collapsed' : ''}`}
+                  />
+                </button>
               )}
               {(collapsed || isExpanded) && visibleItems.map((item) => {
                 const isExactMatch = location.pathname === item.key;
                 const isSubRoute = location.pathname.startsWith(item.key + '/');
-                // Avoid false positive: don't mark /salaries active when on /salaries/payroll
-                // Only use startsWith if no other sibling item is a better (more specific) match
                 const hasBetterMatch = isSubRoute && visibleItems.some(
                   (other) => other.key !== item.key && location.pathname.startsWith(other.key)
                     && other.key.length > item.key.length
                 );
                 const active = isExactMatch || (isSubRoute && !hasBetterMatch);
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={item.key}
                     className={`sb-item ${active ? 'sb-item--active' : ''}`}
                     onClick={() => navigate(item.key)}
                     title={collapsed ? item.label : undefined}
+                    aria-current={active ? 'page' : undefined}
                   >
-                    <span className="sb-item-icon">{item.icon}</span>
+                    <span className="sb-item-icon" aria-hidden="true">{item.icon}</span>
                     {!collapsed && (
                       <span className="sb-item-label">
-                        {item.label}
+                        <span>{item.label}</span>
                         {item.hasBadge && unreadTotal > 0 && (
-                          <Badge count={unreadTotal} size="small" offset={[6, -2]} style={{ fontSize: 10 }} />
+                          <span className="sb-unread-pill" aria-label={`${unreadTotal} tin nhắn chưa đọc`}>
+                            {unreadTotal > 99 ? '99+' : unreadTotal}
+                          </span>
                         )}
                       </span>
                     )}
                     {collapsed && item.hasBadge && unreadTotal > 0 && (
-                      <Badge count={unreadTotal} size="small" className="sb-badge-collapsed" />
+                      <span className="sb-unread-dot" aria-hidden="true" />
                     )}
-                  </div>
+                  </button>
                 );
               })}
             </div>
           );
         })}
-      </div>
-    </div>
+      </nav>
+
+      {!isMobile && onToggleCollapse && (
+        <div className="sb-footer">
+          <button
+            type="button"
+            className="sb-collapse-btn"
+            onClick={onToggleCollapse}
+            aria-label={collapsed ? 'Mở rộng thanh điều hướng' : 'Thu gọn thanh điều hướng'}
+            title={collapsed ? 'Mở rộng menu' : 'Thu gọn menu'}
+          >
+            {collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+            {!collapsed && <span>Thu gọn</span>}
+          </button>
+        </div>
+      )}
+    </aside>
   );
 }

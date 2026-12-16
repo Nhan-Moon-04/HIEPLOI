@@ -16,6 +16,66 @@ import {
 } from '@ant-design/icons';
 import useAuthStore from '../stores/authStore';
 import useChatStore from '../stores/chatStore';
+import api from '../api/client';
+import { normalizeSearchText } from '../components/Common/PageShell';
+
+const _blobUrlCache = new Map();
+
+async function fetchAuthBlobUrl(fileUrl) {
+  if (_blobUrlCache.has(fileUrl)) return _blobUrlCache.get(fileUrl);
+  const res = await api.get(fileUrl.replace(/^\/api/, ''), { responseType: 'blob' });
+  const blobUrl = URL.createObjectURL(res.data);
+  _blobUrlCache.set(fileUrl, blobUrl);
+  return blobUrl;
+}
+
+function AuthChatImage({ fileUrl, alt }) {
+  const [src, setSrc] = useState(() => _blobUrlCache.get(fileUrl) || null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (!fileUrl) return;
+    if (_blobUrlCache.has(fileUrl)) {
+      setSrc(_blobUrlCache.get(fileUrl));
+      return;
+    }
+    fetchAuthBlobUrl(fileUrl)
+      .then((url) => { if (active) setSrc(url); })
+      .catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [fileUrl]);
+
+  if (failed) {
+    return <span style={{ fontSize: 12, opacity: 0.7 }}>Không thể tải hình ảnh</span>;
+  }
+  if (!src) {
+    return <Spin size="small" />;
+  }
+  return (
+    <img
+      src={src}
+      alt={alt || 'Hình ảnh'}
+      onClick={() => window.open(src, '_blank', 'noopener,noreferrer')}
+    />
+  );
+}
+
+async function downloadAuthChatFile(fileUrl, fileName) {
+  try {
+    const res = await api.get(fileUrl.replace(/^\/api/, ''), { responseType: 'blob' });
+    const blobUrl = URL.createObjectURL(res.data);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = fileName || 'file';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+  } catch {
+    antMessage.error('Không thể tải tệp đính kèm');
+  }
+}
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import 'dayjs/locale/vi';
@@ -86,6 +146,7 @@ export default function Chat() {
   } = useChatStore();
 
   const [searchText, setSearchText] = useState('');
+  const [newChatSearch, setNewChatSearch] = useState('');
   const [inputText, setInputText] = useState('');
   const [showNewChat, setShowNewChat] = useState(false);
   const [showNewGroup, setShowNewGroup] = useState(false);
@@ -193,6 +254,14 @@ export default function Chat() {
     }
   };
 
+  const filteredChattableUsers = useMemo(() => {
+    const q = normalizeSearchText(newChatSearch);
+    if (!q) return chattableUsers;
+    return chattableUsers.filter((u) =>
+      normalizeSearchText(`${u.full_name || ''} ${u.username || ''} ${u.role || ''}`).includes(q)
+    );
+  }, [chattableUsers, newChatSearch]);
+
   const handleFileSelect = async (e) => {
     const file = e.target.files?.[0];
     if (!file || !activeConversationId) return;
@@ -203,10 +272,33 @@ export default function Chat() {
     try {
       await sendFile(activeConversationId, file);
     } catch (err) {
-      antMessage.error('Upload file thất bại');
+      antMessage.error(err?.response?.data?.detail || 'Upload file thất bại');
     }
     // Reset input
     if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handlePaste = async (e) => {
+    if (!activeConversationId || sendingFile) return;
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of items) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (!file) continue;
+        e.preventDefault();
+        if (file.size > 30 * 1024 * 1024) {
+          antMessage.error('Ảnh dán quá lớn (tối đa 30MB)');
+          return;
+        }
+        try {
+          await sendFile(activeConversationId, file);
+        } catch (err) {
+          antMessage.error(err?.response?.data?.detail || 'Gửi ảnh từ clipboard thất bại');
+        }
+        return;
+      }
+    }
   };
 
   const handleSelectConv = (convId) => {
@@ -308,6 +400,7 @@ export default function Chat() {
               <Tooltip title="Tạo nhóm">
                 <Button
                   type="text" size="small"
+                  aria-label="Tạo nhóm chat"
                   icon={<UsergroupAddOutlined />}
                   onClick={() => { setShowNewGroup(true); loadChattableUsers(); }}
                   className="chat-action-btn"
@@ -317,6 +410,7 @@ export default function Chat() {
             <Tooltip title="Tin nhắn mới">
               <Button
                 type="text" size="small"
+                aria-label="Tin nhắn mới"
                 icon={<PlusOutlined />}
                 onClick={() => { setShowNewChat(true); loadChattableUsers(); }}
                 className="chat-action-btn"
@@ -472,6 +566,13 @@ export default function Chat() {
               </div>
             </div>
 
+            {!wsConnected && (
+              <div className="chat-offline-bar" role="status">
+                <LoadingOutlined />
+                <span>Đang kết nối lại máy chủ tin nhắn thời gian thực...</span>
+              </div>
+            )}
+
             {/* Messages area */}
             <div className="chat-messages" ref={messagesContainerRef} onScroll={handleScroll}>
               {messagesLoading && (
@@ -531,26 +632,26 @@ export default function Chat() {
                           )}
 
                           <div className={`chat-bubble ${isMe ? 'chat-bubble--me' : 'chat-bubble--other'}`}>
-                            {/* Image message */}
+                            {/* Image message (tải bảo mật qua JWT Bearer Blob — ref: XNK) */}
                             {msg.message_type === 'image' && msg.file_url && (
                               <div className="chat-bubble-image">
-                                <img
-                                  src={msg.file_url}
-                                  alt={msg.file_name || 'Image'}
-                                  onClick={() => window.open(msg.file_url, '_blank')}
-                                />
+                                <AuthChatImage fileUrl={msg.file_url} alt={msg.file_name || 'Hình ảnh'} />
                               </div>
                             )}
 
-                            {/* File message */}
+                            {/* File message (tải bảo mật qua JWT Bearer Blob — ref: XNK) */}
                             {msg.message_type === 'file' && msg.file_url && (
-                              <a href={msg.file_url} target="_blank" rel="noopener noreferrer" className="chat-bubble-file">
+                              <button
+                                type="button"
+                                onClick={() => downloadAuthChatFile(msg.file_url, msg.file_name)}
+                                className="chat-bubble-file"
+                              >
                                 <FileOutlined className="chat-file-icon" />
                                 <div className="chat-file-info">
                                   <span className="chat-file-name">{msg.file_name || 'File'}</span>
                                   <span className="chat-file-size">{formatFileSize(msg.file_size)}</span>
                                 </div>
-                              </a>
+                              </button>
                             )}
 
                             {/* Text content */}
@@ -636,7 +737,8 @@ export default function Chat() {
                   value={inputText}
                   onChange={handleInputChange}
                   onKeyDown={handleKeyDown}
-                  placeholder="Nhập tin nhắn..."
+                  onPaste={handlePaste}
+                  placeholder="Nhập tin nhắn (Enter gửi, Ctrl+V dán ảnh)..."
                   autoSize={{ minRows: 1, maxRows: 4 }}
                   className="chat-input"
                 />
@@ -733,17 +835,25 @@ export default function Chat() {
       <Modal
         title="Tin nhắn mới"
         open={showNewChat}
-        onCancel={() => setShowNewChat(false)}
+        onCancel={() => { setShowNewChat(false); setNewChatSearch(''); }}
         footer={null}
-        width={400}
+        width={420}
         className="chat-modal"
       >
+        <Input
+          prefix={<SearchOutlined style={{ color: 'var(--text-muted)' }} />}
+          placeholder="Tìm theo họ tên, @username..."
+          value={newChatSearch}
+          onChange={(e) => setNewChatSearch(e.target.value)}
+          allowClear
+          style={{ marginBottom: 10 }}
+        />
         <div className="chat-new-user-list">
-          {chattableUsers.length === 0 ? (
-            <Empty description="Không có người dùng nào" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+          {filteredChattableUsers.length === 0 ? (
+            <Empty description="Không tìm thấy người dùng phù hợp" image={Empty.PRESENTED_IMAGE_SIMPLE} />
           ) : (
-            chattableUsers.map((u) => (
-              <div key={u.id} className="chat-new-user-item" onClick={() => handleNewDirectChat(u.id)}>
+            filteredChattableUsers.map((u) => (
+              <div key={u.id} className="chat-new-user-item" onClick={() => { setNewChatSearch(''); handleNewDirectChat(u.id); }}>
                 <Badge dot={onlineUsers.has(u.id)} offset={[-2, 30]} color="#05944F">
                   <Avatar size={36} style={{ background: getAvatarColor(u.full_name || u.username) }}>
                     {getInitials(u.full_name || u.username)}
@@ -751,7 +861,7 @@ export default function Chat() {
                 </Badge>
                 <div className="chat-new-user-info">
                   <span className="chat-new-user-name">{u.full_name || u.username}</span>
-                  <span className="chat-new-user-role">{u.role === 'admin' ? 'Admin' : u.role}</span>
+                  <span className="chat-new-user-role">@{u.username} · {u.role === 'admin' ? 'Quản trị viên' : u.role}</span>
                 </div>
               </div>
             ))

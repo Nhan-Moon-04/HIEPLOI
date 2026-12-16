@@ -2585,6 +2585,8 @@ async def import_forgot_scans(
     shifts_by_id   = {s.id:   s for s in shift_result.scalars().all()}
 
     content = await file.read()
+    from app.utils.security_guards import validate_upload_bytes, EXCEL_ONLY_EXTENSIONS, MAX_EXCEL_UPLOAD_BYTES
+    validate_upload_bytes(content, file.filename, EXCEL_ONLY_EXTENSIONS, MAX_EXCEL_UPLOAD_BYTES)
     import openpyxl
     ewb = openpyxl.load_workbook(BytesIO(content), data_only=True)
     ews = ewb.active  # dùng tên 'ews' để không xung đột với WorkSchedule

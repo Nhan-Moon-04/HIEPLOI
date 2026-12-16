@@ -162,8 +162,8 @@ export default function FixedScansModal({ visible, onClose, monthKey, onSaveSucc
       width: 150,
       render: (text, r) => (
         <div>
-          <div style={{ fontWeight: '600', color: '#1f2937' }}>{text}</div>
-          <div style={{ fontSize: '11px', color: '#9ca3af' }}>{r.department}</div>
+          <div style={{ fontWeight: '600', color: 'var(--text-main)' }}>{text}</div>
+          <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{r.department}</div>
         </div>
       ),
     },
@@ -190,7 +190,7 @@ export default function FixedScansModal({ visible, onClose, monthKey, onSaveSucc
       render: (_, r) => (
         <Space direction="vertical" size={2} style={{ width: '100%', alignItems: 'center' }}>
           <Tag color="purple">{r.shift_code || '–'}</Tag>
-          <span style={{ color: '#4b5563', fontSize: '11px' }}>{r.shift_start_end}</span>
+          <span style={{ color: 'var(--text-secondary)', fontSize: '11px' }}>{r.shift_start_end}</span>
         </Space>
       ),
     },
@@ -241,7 +241,7 @@ export default function FixedScansModal({ visible, onClose, monthKey, onSaveSucc
       width: 90,
       align: 'center',
       render: (hours) => (
-        <span style={{ fontWeight: '700', color: '#276EF1' }}>{hours ? `${hours.toFixed(2)}h` : '0h'}</span>
+        <span style={{ fontWeight: '700', color: 'var(--brand-primary)' }}>{hours ? `${hours.toFixed(2)}h` : '0h'}</span>
       ),
     },
     {
@@ -336,8 +336,8 @@ export default function FixedScansModal({ visible, onClose, monthKey, onSaveSucc
       onCancel={onClose}
       title={
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <CalendarOutlined style={{ color: '#276EF1' }} />
-          <span>Lịch sử & Quản lý chấm công đã sửa - Tháng {monthKey ? dayjs(monthKey).format('MM/YYYY') : ''}</span>
+          <CalendarOutlined style={{ color: 'var(--brand-primary)' }} />
+          <span>Lịch sử &amp; Quản lý chấm công đã sửa - Tháng {monthKey ? dayjs(monthKey).format('MM/YYYY') : ''}</span>
         </div>
       }
       width={1200}
@@ -346,24 +346,8 @@ export default function FixedScansModal({ visible, onClose, monthKey, onSaveSucc
           Đóng
         </Button>,
       ]}
-      bodyStyle={{ padding: '16px' }}
       className="fixed-scans-modal"
     >
-      <style>{`
-        .fixed-scans-modal .ant-modal-header {
-          border-bottom: 1px solid #f3f4f6;
-          padding: 16px 24px;
-        }
-        .fixed-scans-modal .ant-modal-footer {
-          border-top: 1px solid #f3f4f6;
-          padding: 16px 24px;
-        }
-        .fixed-scans-modal .ant-table-thead > tr > th {
-          background-color: #f9fafb;
-          font-weight: 600;
-        }
-      `}</style>
-
       <Space direction="vertical" style={{ width: '100%' }} size="middle">
         <Alert
           message={
@@ -414,8 +398,9 @@ export default function FixedScansModal({ visible, onClose, monthKey, onSaveSucc
           columns={columns}
           rowKey={(record) => record.id}
           loading={loading}
-          pagination={{ pageSize: 10, showSizeChanger: false }}
-          size="middle"
+          pagination={{ pageSize: 10, showSizeChanger: true }}
+          scroll={{ x: 1020, y: 400 }}
+          size="small"
           bordered
           style={{ borderRadius: '6px', overflow: 'hidden' }}
         />

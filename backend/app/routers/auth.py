@@ -1,6 +1,5 @@
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
-import random
 from fastapi import APIRouter, Depends, HTTPException, Request, BackgroundTasks, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update
@@ -16,8 +15,9 @@ from app.schemas.user import (
 from app.utils.security import (
     verify_password, get_password_hash,
     create_access_token, create_refresh_token, decode_token,
-    get_client_ip,
+    get_client_ip, generate_secure_otp, DUMMY_PASSWORD_HASH,
 )
+from app.utils.audit_helper import log_audit
 from app.middleware.auth import get_current_user, require_roles
 from app.config import get_settings
 import uuid
@@ -89,14 +89,23 @@ async def login(
             headers={"X-Lockout-Seconds": str(remain_secs)},
         )
 
-    # ── Xác thực thông tin đăng nhập ─────────────────────────────────────────
-    wrong_password = not user or not verify_password(request.password, user.password_hash)
+    # ── Xác thực thông tin đăng nhập (chống timing oracle bằng dummy hash) ───
+    if not user:
+        verify_password(request.password, DUMMY_PASSWORD_HASH)
+        wrong_password = True
+    else:
+        wrong_password = not verify_password(request.password, user.password_hash)
+
     if wrong_password:
         # Tăng attempt nếu user tồn tại
         if user:
             user.login_attempts = (user.login_attempts or 0) + 1
             if user.login_attempts >= settings.MAX_LOGIN_ATTEMPTS:
                 user.locked_until = _utcnow() + timedelta(minutes=settings.LOCKOUT_MINUTES)
+                await log_audit(
+                    db, "app_users", user.id, "LOCKOUT", user.username,
+                    notes=f"Tài khoản bị khóa {settings.LOCKOUT_MINUTES} phút do nhập sai mật khẩu ({get_client_ip(req)})"
+                )
                 await db.commit()
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -191,8 +200,8 @@ async def login(
                 await db.commit()
                 await db.refresh(otp_obj)
             else:
-                # IP & Thiết bị lạ → tạo OTP mới
-                otp_code = str(random.randint(100000, 999999))
+                # IP & Thiết bị lạ → tạo OTP mới bằng CSPRNG
+                otp_code = generate_secure_otp()
                 otp_obj = OtpCode(
                     user_id=user.id,
                     code=otp_code,
@@ -249,6 +258,10 @@ async def login(
         expires_at=expires_at,
     )
     db.add(session)
+    await log_audit(
+        db, "user_sessions", session_id, "LOGIN", user.username,
+        notes=f"Đăng nhập thành công ({device_name} · IP: {ip_address})"
+    )
     await db.commit()
 
     access_token = create_access_token(
@@ -285,8 +298,12 @@ async def logout(
     if session_id:
         await db.execute(
             update(UserSession)
-            .where(UserSession.id == session_id)
+            .where(UserSession.id == session_id, UserSession.user_id == current_user.id)
             .values(is_active=False, revoked_at=_utcnow())
+        )
+        await log_audit(
+            db, "user_sessions", session_id, "LOGOUT", current_user.username,
+            notes=f"Đăng xuất hệ thống (IP: {get_client_ip(req)})"
         )
         await db.commit()
 
@@ -369,41 +386,48 @@ async def revoke_all_sessions(
 # ─────────────────────────────────────────────────────────────────────────────
 @router.post("/refresh", response_model=TokenResponse)
 async def refresh_token(req: Request, db: AsyncSession = Depends(get_db)):
-    """Refresh access token — dùng refresh_token, gia hạn session thêm 30 ngày"""
-    auth = req.headers.get("authorization", "")
-    # Nhận refresh_token từ body
-    from fastapi import Body
-    body = await req.json()
-    refresh_tok = body.get("refresh_token", "")
+    """Refresh access token — dùng refresh_token, gia hạn session theo DB"""
+    try:
+        body = await req.json()
+    except Exception:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Dữ liệu refresh token không hợp lệ")
+    refresh_tok = body.get("refresh_token", "") if isinstance(body, dict) else ""
 
     payload = decode_token(refresh_tok)
     if payload is None or payload.get("type") != "refresh":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token không hợp lệ")
 
-    user_id = payload.get("sub")
+    try:
+        user_id = int(payload.get("sub"))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token không hợp lệ")
     session_id = payload.get("sid")
+    if not session_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Phiên đăng nhập không hợp lệ")
 
-    result = await db.execute(select(AppUser).where(AppUser.id == int(user_id)))
+    result = await db.execute(select(AppUser).where(AppUser.id == user_id))
     user = result.scalar_one_or_none()
     if not user or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Người dùng không tồn tại")
 
-    # Kiểm tra session còn active
-    if session_id:
-        sess_result = await db.execute(
-            select(UserSession).where(
-                UserSession.id == session_id,
-                UserSession.is_active == True,
-            )
+    # Bắt buộc kiểm tra session còn active và chưa hết hạn trong DB
+    now = _utcnow()
+    sess_result = await db.execute(
+        select(UserSession).where(
+            UserSession.id == session_id,
+            UserSession.user_id == user.id,
+            UserSession.is_active == True,
         )
-        session = sess_result.scalar_one_or_none()
-        if not session:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Phiên đã hết hạn")
-        # Gia hạn session thêm 30 ngày
-        new_expires = _utcnow() + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-        session.expires_at = new_expires
-        session.last_active_at = _utcnow()
-        await db.commit()
+    )
+    session = sess_result.scalar_one_or_none()
+    if not session or (session.expires_at and session.expires_at < now):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Phiên đã hết hạn hoặc bị thu hồi")
+
+    # Gia hạn session
+    new_expires = now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    session.expires_at = new_expires
+    session.last_active_at = now
+    await db.commit()
 
     access_token = create_access_token(
         data={"sub": str(user.id), "role": user.role.value, "sid": session_id}
@@ -461,21 +485,50 @@ async def update_me(
 @router.put("/change-password")
 async def change_password(
     request: ChangePasswordRequest,
+    req: Request,
     db: AsyncSession = Depends(get_db),
     current_user: AppUser = Depends(get_current_user),
 ):
-    """Đổi mật khẩu — yêu cầu mật khẩu cũ đúng"""
+    """Đổi mật khẩu — yêu cầu mật khẩu cũ đúng, thu hồi các phiên thiết bị khác & ghi audit log"""
     if not verify_password(request.old_password, current_user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Mật khẩu hiện tại không đúng",
+        )
+    if request.new_password != request.confirm_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Mật khẩu xác nhận không khớp",
         )
     if len(request.new_password) < 6:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Mật khẩu mới phải có ít nhất 6 ký tự",
         )
+    if verify_password(request.new_password, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Mật khẩu mới phải khác mật khẩu hiện tại",
+        )
     current_user.password_hash = get_password_hash(request.new_password)
+
+    # Thu hồi tất cả các phiên trên thiết bị khác (giữ nguyên phiên hiện tại)
+    auth_hdr = req.headers.get("authorization", "")
+    tok = auth_hdr.removeprefix("Bearer ").strip()
+    payload = decode_token(tok)
+    current_sid = payload.get("sid") if payload else None
+    revoke_q = update(UserSession).where(
+        UserSession.user_id == current_user.id,
+        UserSession.is_active == True,
+    )
+    if current_sid:
+        revoke_q = revoke_q.where(UserSession.id != current_sid)
+    await db.execute(revoke_q.values(is_active=False, revoked_at=_utcnow()))
+
+    await log_audit(
+        db, "app_users", current_user.id, "CHANGE_PASSWORD", current_user.username,
+        notes=f"Đổi mật khẩu & thu hồi phiên thiết bị khác (IP: {get_client_ip(req)})"
+    )
     await db.commit()
     return {"detail": "Đổi mật khẩu thành công"}
 
@@ -538,6 +591,12 @@ async def create_user(
         employee_id=request.employee_id,
     )
     db.add(user)
+    await db.flush()
+    await log_audit(
+        db, "app_users", user.id, "CREATE", current_user.username,
+        after_data={"username": user.username, "role": user.role.value, "employee_id": user.employee_id},
+        notes=f"Tạo tài khoản {user.username}"
+    )
     await db.commit()
     await db.refresh(user)
     return UserResponse.model_validate(user)

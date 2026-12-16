@@ -5,6 +5,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import viVN from 'antd/locale/vi_VN';
 import App from './App';
 import './index.css';
+import './styles/xnk-tokens.css';
+import './styles/xnk-shell.css';
+import './styles/xnk-enterprise.css';
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { refetchOnWindowFocus: false, retry: 1 } },

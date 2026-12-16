@@ -7,6 +7,7 @@ import {
   CloseCircleOutlined,
   TeamOutlined,
 } from '@ant-design/icons';
+import { normalizeSearchText } from '../Common/PageShell';
 import api from '../../api/client';
 import dayjs from 'dayjs';
 
@@ -67,12 +68,13 @@ export default function HolidayExceptionsModal({ visible, onClose, holiday, onSa
     }
   };
 
-  // Filter employees
+  // Filter employees (diacritic-insensitive)
   const filteredEmployees = employees.filter(emp => {
-    const codeMatch = (emp.employee_code || '').toLowerCase().includes(searchQuery.toLowerCase());
-    const nameMatch = (emp.full_name || '').toLowerCase().includes(searchQuery.toLowerCase());
+    const q = normalizeSearchText(searchQuery);
+    const hay = normalizeSearchText(`${emp.employee_code || ''} ${emp.full_name || ''} ${emp.department || ''}`);
+    const matchText = !q || hay.includes(q);
     const deptMatch = selectedDept ? emp.department === selectedDept : true;
-    return (codeMatch || nameMatch) && deptMatch;
+    return matchText && deptMatch;
   });
 
   const columns = [
@@ -89,7 +91,7 @@ export default function HolidayExceptionsModal({ visible, onClose, holiday, onSa
       dataIndex: 'full_name',
       key: 'full_name',
       sorter: (a, b) => (a.full_name || '').localeCompare(b.full_name || ''),
-      render: (text) => <span style={{ fontWeight: 500, color: '#1f2937' }}>{text}</span>
+      render: (text) => <span style={{ fontWeight: 600, color: 'var(--text-main)' }}>{text}</span>
     },
     {
       title: 'Bộ phận / Phòng ban',
@@ -121,31 +123,14 @@ export default function HolidayExceptionsModal({ visible, onClose, holiday, onSa
           icon={<SaveOutlined />}
           onClick={handleSave}
           loading={saving}
-          style={{ background: '#f59e0b', borderColor: '#f59e0b' }}
         >
-          Lưu cấu hình
+          Lưu cấu hình ({selectedRowKeys.length})
         </Button>
       ]}
-      bodyStyle={{ padding: '16px 24px' }}
       className="holiday-exceptions-modal"
     >
-      <style>{`
-        .holiday-exceptions-modal .ant-modal-header {
-          border-bottom: 1px solid #f3f4f6;
-          padding: 16px 24px;
-        }
-        .holiday-exceptions-modal .ant-modal-footer {
-          border-top: 1px solid #f3f4f6;
-          padding: 16px 24px;
-        }
-        .holiday-exceptions-modal .ant-table-thead > tr > th {
-          background-color: #f9fafb;
-          font-weight: 600;
-        }
-      `}</style>
-
       <Space direction="vertical" style={{ width: '100%' }} size="middle">
-        <div style={{ fontSize: '13px', color: '#6b7280', lineHeight: '1.6' }}>
+        <div style={{ fontSize: '13px', color: 'var(--text-secondary)', lineHeight: '1.6' }}>
           Chọn những nhân viên <strong>vẫn đi làm bình thường</strong> vào ngày nghỉ toàn công ty này. 
           Giờ công, tăng ca và tiền cơm của họ sẽ được tính toán bình thường. Những người không chọn sẽ được tính nghỉ lễ (không hiện chấm công).
         </div>
@@ -182,11 +167,13 @@ export default function HolidayExceptionsModal({ visible, onClose, holiday, onSa
           rowKey={record => record.id}
           rowSelection={{
             selectedRowKeys,
-            onChange: keys => setSelectedRowKeys(keys)
+            onChange: keys => setSelectedRowKeys(keys),
+            preserveSelectedRowKeys: true,
           }}
           loading={loading}
-          pagination={{ pageSize: 8, showSizeChanger: false }}
-          size="middle"
+          pagination={{ pageSize: 10, showSizeChanger: false }}
+          scroll={{ y: 340 }}
+          size="small"
           bordered
           style={{ borderRadius: '6px', overflow: 'hidden' }}
         />

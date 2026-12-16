@@ -20,6 +20,7 @@ import {
 } from '@ant-design/icons';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../api/client';
+import { PageHeader } from '../components/Common/PageShell';
 
 const { RangePicker } = DatePicker;
 
@@ -83,6 +84,7 @@ export default function ImportExport() {
   const [previewData, setPreviewData] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(false);
+  const [backupLoading, setBackupLoading] = useState(false);
 
   // Step 1: Preview file to detect months, exact dates, duplicates, and locked months
   const previewAttMut = useMutation({
@@ -161,19 +163,25 @@ export default function ImportExport() {
   });
 
   const handleBackup = async () => {
+    setBackupLoading(true);
     try {
       const res = await api.get('/import-export/backup', { responseType: 'blob', timeout: 120000 });
       const url = window.URL.createObjectURL(new Blob([res.data]));
       const link = document.createElement('a');
       link.href = url;
-      const filename = res.headers['content-disposition']?.split('filename=')[1] || 'backup.json';
+      const cd = res.headers['content-disposition'] || '';
+      const matched = cd.match(/filename="?([^";]+)"?/i);
+      const filename = matched ? matched[1] : `hieploi_backup_${dayjs().format('YYYYMMDD_HHmm')}.json`;
       link.setAttribute('download', filename);
       document.body.appendChild(link);
       link.click();
       link.remove();
-      message.success('Đã tải backup!');
-    } catch {
-      message.error('Lỗi khi backup');
+      setTimeout(() => window.URL.revokeObjectURL(url), 10000);
+      message.success('Đã tải tệp sao lưu thành công');
+    } catch (e) {
+      message.error(e.response?.data?.detail || 'Lỗi khi sao lưu dữ liệu');
+    } finally {
+      setBackupLoading(false);
     }
   };
 
@@ -185,8 +193,8 @@ export default function ImportExport() {
         params: { start_date: otRange[0].format('YYYY-MM-DD'), end_date: otRange[1].format('YYYY-MM-DD') },
       });
       setPreviewData(res.data);
-    } catch {
-      message.error('Lỗi khi tải dữ liệu tăng ca');
+    } catch (e) {
+      message.error(e.response?.data?.detail || 'Lỗi khi tải dữ liệu tăng ca');
     } finally {
       setPreviewLoading(false);
     }
@@ -199,10 +207,10 @@ export default function ImportExport() {
     }
     Modal.confirm({
       title: `Xóa ${previewData.count} config tăng ca X?`,
-      icon: <ExclamationCircleOutlined style={{ color: '#ef4444' }} />,
+      icon: <ExclamationCircleOutlined style={{ color: 'var(--hl-red)' }} />,
       content: (
         <div style={{ marginTop: 8 }}>
-          <div style={{ color: '#6b7280', fontSize: 13, marginBottom: 8 }}>
+          <div style={{ color: 'var(--text-secondary)', fontSize: 13, marginBottom: 8 }}>
             Từ <b>{otRange[0]?.format('DD/MM/YYYY')}</b> đến <b>{otRange[1]?.format('DD/MM/YYYY')}</b>
           </div>
           <Alert
@@ -223,8 +231,8 @@ export default function ImportExport() {
           });
           message.success(res.data.message);
           setPreviewData(null);
-        } catch {
-          message.error('Lỗi khi xóa');
+        } catch (e) {
+          message.error(e.response?.data?.detail || 'Lỗi khi xóa cấu hình tăng ca');
         } finally {
           setDeleteLoading(false);
         }
@@ -242,16 +250,12 @@ export default function ImportExport() {
   const hasLockedMonths = (attPreview?.locked_months?.length || 0) > 0;
 
   return (
-    <div className="att-page">
-      {/* Title bar */}
-      <div className="emp-titlebar">
-        <div className="emp-titlebar-left">
-          <h2 className="emp-title">Import / Export</h2>
-          <div className="emp-stats">
-            <div className="emp-stat-chip">Nhập dữ liệu chấm công &amp; sao lưu hệ thống</div>
-          </div>
-        </div>
-      </div>
+    <div className="hl-page">
+      <PageHeader
+        title="Import / Export & Sao lưu"
+        subtitle="Nhập dữ liệu máy chấm công, sao lưu / khôi phục toàn bộ cơ sở dữ liệu và dọn cấu hình tăng ca"
+        prefix={<DatabaseOutlined style={{ color: 'var(--brand-primary)', fontSize: 18 }} />}
+      />
 
       {/* Top 2-column grid */}
       <div className="ie-grid-2">
@@ -259,7 +263,7 @@ export default function ImportExport() {
         {/* ── Import chấm công (Tự động nhận diện nhiều tháng/ngày) ── */}
         <div className="ed-section">
           <div className="ed-section-title">
-            <ClockCircleOutlined style={{ color: '#276EF1', marginRight: 7 }} />
+            <ClockCircleOutlined style={{ color: 'var(--brand-primary)', marginRight: 7 }} />
             Import Chấm Công
           </div>
           <div className="ie-section-body">
@@ -293,7 +297,7 @@ export default function ImportExport() {
                 className="ie-dropzone"
               >
                 <p style={{ marginBottom: 6 }}>
-                  <UploadOutlined style={{ fontSize: 22, color: '#276EF1' }} />
+                  <UploadOutlined style={{ fontSize: 22, color: 'var(--brand-primary)' }} />
                 </p>
                 <p className="ie-dropzone-title">Kéo thả file vào đây hoặc bấm để chọn file</p>
                 <p className="ie-dropzone-sub">Hỗ trợ .xlsx, .xls, .csv từ máy chấm công</p>
@@ -341,12 +345,7 @@ export default function ImportExport() {
               onClick={handleStartPreview}
               size="large"
               block
-              style={{
-                marginTop: 12,
-                background: selectedFile ? '#276EF1' : undefined,
-                borderColor: selectedFile ? '#276EF1' : undefined,
-                borderRadius: 8,
-              }}
+              style={{ marginTop: 12, borderRadius: 8 }}
             >
               {previewAttMut.isPending ? 'Đang kiểm tra ngày trong file…' : 'Import chấm công'}
             </Button>
@@ -380,7 +379,7 @@ export default function ImportExport() {
                     <span>Ghi đè: <Tag color="orange" style={{ margin: 0 }}>{importResult.days_updated}</Tag></span>
                   </div>
                   {importResult.skipped_employees?.length > 0 && (
-                    <div style={{ color: '#d97706', marginTop: 4 }}>
+                    <div style={{ color: 'var(--hl-orange)', marginTop: 4 }}>
                       NV không nhận diện: {importResult.skipped_employees.join(', ')}
                     </div>
                   )}
@@ -393,7 +392,7 @@ export default function ImportExport() {
         {/* ── Backup & Restore ── */}
         <div className="ed-section">
           <div className="ed-section-title">
-            <DatabaseOutlined style={{ color: '#7c3aed', marginRight: 7 }} />
+            <DatabaseOutlined style={{ color: 'var(--hl-purple)', marginRight: 7 }} />
             Backup &amp; Restore
           </div>
           <div className="ie-section-body">
@@ -404,15 +403,17 @@ export default function ImportExport() {
 
             <div className="ie-action-stack">
               <Button
+                type="primary"
                 icon={<DownloadOutlined />}
+                loading={backupLoading}
                 onClick={handleBackup}
                 size="large" block
-                style={{ background: '#7c3aed', color: '#fff', border: 'none', borderRadius: 8 }}
+                style={{ borderRadius: 8 }}
               >
-                Tải Backup (.json)
+                {backupLoading ? 'Đang tạo tệp sao lưu...' : 'Tải Backup (.json)'}
               </Button>
 
-              <Divider style={{ margin: '10px 0', fontSize: 11, color: '#9ca3af' }}>hoặc</Divider>
+              <Divider style={{ margin: '10px 0', fontSize: 11, color: 'var(--text-muted)' }}>hoặc</Divider>
 
               <Upload
                 accept=".json"
@@ -453,7 +454,7 @@ export default function ImportExport() {
                       ))}
                     </div>
                   ) : (
-                    <div style={{ color: '#6b7280', fontSize: 12, marginTop: 4 }}>
+                    <div style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 4 }}>
                       Dữ liệu trong file đã tồn tại đầy đủ trong hệ thống (0 bản ghi mới).
                     </div>
                   )}
@@ -467,7 +468,7 @@ export default function ImportExport() {
       {/* ── X Overtime Management ── */}
       <div className="ed-section">
         <div className="ed-section-title">
-          <ThunderboltOutlined style={{ color: '#f59e0b', marginRight: 7 }} />
+          <ThunderboltOutlined style={{ color: 'var(--hl-orange)', marginRight: 7 }} />
           Quản lý Config Tăng Ca X
           <span className="ie-section-sub">— Xem &amp; xóa có chọn lọc theo khoảng ngày</span>
         </div>
@@ -544,13 +545,13 @@ export default function ImportExport() {
         onCancel={() => !importAtt.isPending && setAttPreview(null)}
         title={
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <CalendarOutlined style={{ color: '#276EF1' }} />
+            <CalendarOutlined style={{ color: 'var(--brand-primary)' }} />
             <span>Xác nhận dữ liệu Import chấm công</span>
           </div>
         }
         width={620}
         centered
-        maskClosable={!importAtt.isPending}
+        mask={{ closable: !importAtt.isPending }}
         footer={[
           <Button key="cancel" disabled={importAtt.isPending} onClick={() => setAttPreview(null)}>
             Hủy
@@ -558,17 +559,10 @@ export default function ImportExport() {
           <Button
             key="confirm"
             type="primary"
+            danger={Boolean(!hasLockedMonths && attPreview?.has_duplicates)}
             loading={importAtt.isPending}
             disabled={hasLockedMonths}
             onClick={handleConfirmImport}
-            style={
-              !hasLockedMonths
-                ? {
-                    background: attPreview?.has_duplicates ? '#d97706' : '#276EF1',
-                    borderColor: attPreview?.has_duplicates ? '#d97706' : '#276EF1',
-                  }
-                : undefined
-            }
           >
             {attPreview?.has_duplicates ? 'Đồng ý ghi đè & Import' : 'Đồng ý Import'}
           </Button>,
@@ -688,13 +682,13 @@ export default function ImportExport() {
         onCancel={() => !restoreMut.isPending && setPendingRestoreFile(null)}
         title={
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <DatabaseOutlined style={{ color: '#7c3aed' }} />
+            <DatabaseOutlined style={{ color: 'var(--hl-purple)' }} />
             <span>Xác nhận khôi phục dữ liệu (Restore)</span>
           </div>
         }
         width={540}
         centered
-        maskClosable={!restoreMut.isPending}
+        mask={{ closable: !restoreMut.isPending }}
         footer={[
           <Button key="cancel" disabled={restoreMut.isPending} onClick={() => setPendingRestoreFile(null)}>
             Hủy
@@ -705,7 +699,6 @@ export default function ImportExport() {
             danger={restoreMode === 'replace'}
             loading={restoreMut.isPending}
             onClick={() => restoreMut.mutate({ file: pendingRestoreFile, mode: restoreMode })}
-            style={restoreMode !== 'replace' ? { background: '#7c3aed', borderColor: '#7c3aed' } : undefined}
           >
             {restoreMode === 'replace' ? 'Ghi đè & Khôi phục toàn bộ' : 'Thêm dữ liệu còn thiếu'}
           </Button>,
@@ -715,7 +708,7 @@ export default function ImportExport() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 8 }}>
             <div style={{ fontSize: 13 }}>
               File backup: <b>{pendingRestoreFile.name}</b>{' '}
-              <span style={{ color: '#6b7280' }}>({formatFileSize(pendingRestoreFile.size)})</span>
+              <span style={{ color: 'var(--text-muted)' }}>({formatFileSize(pendingRestoreFile.size)})</span>
             </div>
 
             <Radio.Group
@@ -729,7 +722,7 @@ export default function ImportExport() {
                   <div style={{ fontWeight: 600 }}>
                     Ghi đè toàn bộ dữ liệu <Tag color="orange" style={{ marginLeft: 4 }}>Khuyên dùng</Tag>
                   </div>
-                  <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
                     Xóa dữ liệu cũ (ca làm, nhân viên, lịch làm, chấm công, lương, công đoàn...) và khôi phục chính xác 100% theo file backup. Tài khoản đăng nhập được cập nhật mà không làm mất phiên hiện tại.
                   </div>
                 </div>
@@ -737,7 +730,7 @@ export default function ImportExport() {
               <Radio value="merge" style={{ alignItems: 'flex-start' }}>
                 <div>
                   <div style={{ fontWeight: 600 }}>Chỉ thêm dữ liệu còn thiếu (Merge)</div>
-                  <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
                     Giữ nguyên toàn bộ dữ liệu hiện có trên máy chủ, chỉ chèn thêm các bản ghi chưa tồn tại.
                   </div>
                 </div>

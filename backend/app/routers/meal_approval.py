@@ -9,6 +9,8 @@ from app.models.meal_approval import MealApproval
 from app.models.employee import Employee
 from app.models.user import AppUser, UserRole
 from app.middleware.auth import get_current_user, require_roles
+from app.utils.lock_helper import check_date_locked
+from app.utils.audit_helper import log_audit
 
 router = APIRouter(prefix="/meal-approvals", tags=["Meal Approvals - Duyet Tien An"])
 
@@ -74,6 +76,8 @@ async def get_meal_approvals(
             MealApproval.work_date <= end_date,
         )
     )
+    if current_user.role == UserRole.WORKER:
+        q = q.where(MealApproval.employee_id == current_user.employee_id)
     if status:
         q = q.where(MealApproval.status == status)
     if department:
@@ -122,6 +126,9 @@ async def approve_meals(
     if not approvals:
         raise HTTPException(404, "Không tìm thấy bản ghi")
 
+    for a in approvals:
+        await check_date_locked(db, a.work_date)
+
     now = datetime.utcnow()
     for a in approvals:
         a.status = "approved"
@@ -130,6 +137,12 @@ async def approve_meals(
         a.approved_at = now
         a.reason = request.reason or a.reason
 
+    await log_audit(
+        db, "meal_approvals", ",".join(str(a.id) for a in approvals[:10]), "APPROVE",
+        current_user.username,
+        after_data={"ids": [a.id for a in approvals], "meal_count": request.meal_count, "reason": request.reason},
+        notes=f"Duyệt tiền ăn cho {len(approvals)} bản ghi"
+    )
     await db.commit()
     return {"message": f"Đã duyệt {len(approvals)} bản ghi", "count": len(approvals)}
 
@@ -149,11 +162,20 @@ async def reject_meals(
     approvals = list(result.scalars().all())
 
     for a in approvals:
+        await check_date_locked(db, a.work_date)
+
+    for a in approvals:
         a.status = "rejected"
         a.approved_by = current_user.id
         a.approved_at = datetime.utcnow()
         a.reason = request.reason or a.reason
 
+    await log_audit(
+        db, "meal_approvals", ",".join(str(a.id) for a in approvals[:10]), "REJECT",
+        current_user.username,
+        after_data={"ids": [a.id for a in approvals], "reason": request.reason},
+        notes=f"Từ chối tiền ăn cho {len(approvals)} bản ghi"
+    )
     await db.commit()
     return {"message": f"Đã từ chối {len(approvals)} bản ghi", "count": len(approvals)}
 
@@ -171,6 +193,12 @@ async def delete_meal_approval(
     if not approval:
         raise HTTPException(404, "Không tìm thấy")
 
+    await check_date_locked(db, approval.work_date)
+    await log_audit(
+        db, "meal_approvals", approval_id, "DELETE", current_user.username,
+        before_data={"employee_id": approval.employee_id, "work_date": approval.work_date, "status": approval.status},
+        notes="Xóa bản ghi duyệt tiền ăn"
+    )
     await db.delete(approval)
     await db.commit()
     return {"message": "Đã xóa"}
@@ -183,6 +211,7 @@ async def create_meal_approval(
     current_user: AppUser = Depends(require_roles(UserRole.ADMIN, UserRole.ACCOUNTANT)),
 ):
     """Tạo bản ghi duyệt tiền ăn thủ công"""
+    await check_date_locked(db, request.work_date)
     # Check if already exists
     existing = await db.execute(
         select(MealApproval).where(
@@ -219,6 +248,12 @@ async def create_meal_approval(
         approved_meal_count=1,
     )
     db.add(approval)
+    await db.flush()
+    await log_audit(
+        db, "meal_approvals", approval.id, "CREATE", current_user.username,
+        after_data={"employee_id": approval.employee_id, "work_date": approval.work_date, "shift_code": approval.shift_code},
+        notes="Tạo bản ghi duyệt tiền ăn thủ công"
+    )
     await db.commit()
     await db.refresh(approval)
     return {"message": "Đã tạo bản ghi", "id": approval.id}

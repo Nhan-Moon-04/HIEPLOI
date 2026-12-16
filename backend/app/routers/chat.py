@@ -17,7 +17,7 @@ def _vn_now():
 from typing import List, Optional
 
 from fastapi import (
-    APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect,
+    APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect,
     Query, UploadFile, File, Form,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,8 +35,13 @@ from app.schemas.chat import (
     MessageCreate, GroupUpdate, GroupMembersAdd, MarkReadRequest,
     UserBrief, MemberResponse, MessageReadInfo,
 )
-from app.middleware.auth import get_current_user, require_roles
+from app.middleware.auth import get_current_user, require_roles, authenticate_access_token
 from app.utils.security import decode_token
+from app.utils.security_guards import (
+    validate_upload_bytes, resolve_safe_path,
+    CHAT_ALLOWED_EXTENSIONS, CHAT_SAFE_IMAGE_EXTENSIONS, CHAT_EXT_TO_MIME,
+    MAX_CHAT_UPLOAD_BYTES,
+)
 from app.services.chat_manager import manager
 
 
@@ -47,7 +52,8 @@ router = APIRouter(prefix="/chat", tags=["Chat"])
 UPLOAD_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "uploads", "chat")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
-ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp", "image/svg+xml"}
+# Loại bỏ SVG (chống Stored XSS) & kiểm tra magic bytes + allowlist qua security_guards
+ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp"}
 ALLOWED_FILE_TYPES = ALLOWED_IMAGE_TYPES | {
     "application/pdf", "application/msword",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -56,7 +62,7 @@ ALLOWED_FILE_TYPES = ALLOWED_IMAGE_TYPES | {
     "text/plain", "text/csv",
     "application/zip", "application/x-rar-compressed",
 }
-MAX_FILE_SIZE = 30 * 1024 * 1024  # 30MB
+MAX_FILE_SIZE = MAX_CHAT_UPLOAD_BYTES  # 30MB
 
 
 # ── Helper functions ──────────────────────────────────────────────────────────
@@ -502,23 +508,22 @@ async def upload_file(
     if not member_check.scalar_one_or_none():
         raise HTTPException(403, "Bạn không phải thành viên cuộc trò chuyện này")
 
-    # Đọc file
+    # Đọc & kiểm tra nghiêm ngặt dung lượng, tên tệp, đuôi cho phép & magic bytes (ref: XNK FileUploadValidator)
     content = await file.read()
-    if len(content) > MAX_FILE_SIZE:
-        raise HTTPException(400, f"File quá lớn (tối đa {MAX_FILE_SIZE // 1024 // 1024}MB)")
-
-    # Detect MIME type
-    mime = file.content_type or mimetypes.guess_type(file.filename or "")[0] or "application/octet-stream"
-    if mime not in ALLOWED_FILE_TYPES:
-        raise HTTPException(400, f"Loại file không được hỗ trợ: {mime}")
+    safe_original_name, ext = validate_upload_bytes(
+        content=content,
+        original_filename=file.filename,
+        allowed_extensions=CHAT_ALLOWED_EXTENSIONS,
+        max_bytes=MAX_FILE_SIZE,
+    )
+    mime = CHAT_EXT_TO_MIME.get(ext, "application/octet-stream")
 
     # Determine message type
-    msg_type = MessageType.IMAGE if mime in ALLOWED_IMAGE_TYPES else MessageType.FILE
+    msg_type = MessageType.IMAGE if ext in CHAT_SAFE_IMAGE_EXTENSIONS else MessageType.FILE
 
-    # Save file
-    ext = os.path.splitext(file.filename or "file")[1]
+    # Save file (tên duy nhất, tuyệt đối không chứa path traversal)
     unique_name = f"{uuid.uuid4().hex}{ext}"
-    file_path = os.path.join(UPLOAD_DIR, unique_name)
+    file_path = resolve_safe_path(UPLOAD_DIR, unique_name)
     with open(file_path, "wb") as f:
         f.write(content)
 
@@ -530,7 +535,7 @@ async def upload_file(
         content=caption,
         message_type=msg_type,
         file_url=file_url,
-        file_name=file.filename,
+        file_name=safe_original_name,
         file_size=len(content),
         file_mime=mime,
     )
@@ -557,15 +562,66 @@ async def upload_file(
     return msg_data
 
 
-# ── Serve uploaded files ───────────────────────────────────────────────────────
+# ── Serve uploaded files (BẮT BUỘC xác thực + chống Path Traversal + kiểm tra quyền thành viên) ──
 @router.get("/files/{filename}")
-async def get_file(filename: str):
-    """Serve uploaded file"""
+async def get_file(
+    filename: str,
+    request: Request,
+    token: Optional[str] = Query(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Serve uploaded chat file có xác thực JWT, kiểm tra quyền thành viên và chống Path Traversal."""
     from fastapi.responses import FileResponse
-    file_path = os.path.join(UPLOAD_DIR, filename)
-    if not os.path.exists(file_path):
+
+    auth_header = request.headers.get("authorization", "")
+    raw_token = auth_header.removeprefix("Bearer ").strip() if auth_header.startswith("Bearer ") else (token or "").strip()
+    if not raw_token:
+        raise HTTPException(status_code=401, detail="Yêu cầu đăng nhập để xem tệp đính kèm")
+
+    current_user = await authenticate_access_token(raw_token, db, request=request)
+
+    # Chống path traversal tuyệt đối
+    file_path = resolve_safe_path(UPLOAD_DIR, filename)
+
+    # Kiểm tra quyền thành viên cuộc trò chuyện chứa file này (Admin được phép kiểm tra)
+    expected_url = f"/api/chat/files/{filename}"
+    msg_res = await db.execute(
+        select(Message.conversation_id, Message.file_name, Message.file_mime)
+        .where(Message.file_url == expected_url)
+        .limit(1)
+    )
+    msg_row = msg_res.first()
+    if msg_row and current_user.role != UserRole.ADMIN:
+        conv_id = msg_row[0]
+        member_check = await db.execute(
+            select(ConversationMember.id).where(
+                ConversationMember.conversation_id == conv_id,
+                ConversationMember.user_id == current_user.id,
+            )
+        )
+        if not member_check.scalar_one_or_none():
+            raise HTTPException(status_code=403, detail="Bạn không có quyền truy cập tệp này")
+    elif not msg_row and current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=404, detail="File không tồn tại")
+
+    if not os.path.isfile(file_path):
         raise HTTPException(404, "File không tồn tại")
-    return FileResponse(file_path)
+
+    ext = os.path.splitext(filename)[1].lower()
+    media_type = CHAT_EXT_TO_MIME.get(ext, "application/octet-stream")
+    download_name = (msg_row[1] if msg_row and msg_row[1] else filename)
+    is_safe_inline = ext in CHAT_SAFE_IMAGE_EXTENSIONS
+    disposition = "inline" if is_safe_inline else f'attachment; filename="{download_name.replace(chr(34), "_")}"'
+
+    return FileResponse(
+        file_path,
+        media_type=media_type,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": disposition,
+            "Cache-Control": "private, max-age=3600",
+        },
+    )
 
 
 # ── Đánh dấu đã đọc ──────────────────────────────────────────────────────────
@@ -881,24 +937,14 @@ async def websocket_endpoint(
     - {"action": "read", "conversation_id": 1}
     - {"action": "ping"}
     """
-    # Xác thực JWT
-    payload = decode_token(token)
-    if not payload or payload.get("type") != "access":
-        await websocket.close(code=4001, reason="Token không hợp lệ")
-        return
-
-    user_id = int(payload.get("sub", 0))
-    if not user_id:
-        await websocket.close(code=4001, reason="Token không hợp lệ")
-        return
-
-    # Lấy thông tin user
+    # Xác thực JWT + kiểm tra phiên còn hoạt động & chưa hết hạn trong DB (chống dùng token đã thu hồi)
     async with AsyncSessionLocal() as db:
-        result = await db.execute(select(AppUser).where(AppUser.id == user_id))
-        user = result.scalar_one_or_none()
-        if not user or not user.is_active:
-            await websocket.close(code=4003, reason="User không hợp lệ")
+        try:
+            user = await authenticate_access_token(token, db, request=None)
+        except HTTPException:
+            await websocket.close(code=4001, reason="Phiên đăng nhập không hợp lệ hoặc đã bị thu hồi")
             return
+        user_id = user.id
         username = user.username
         full_name = user.full_name
 
@@ -927,18 +973,22 @@ async def websocket_endpoint(
 
             if action == "typing":
                 conv_id = data.get("conversation_id")
-                is_typing = data.get("is_typing", True)
-                if conv_id:
+                is_typing = bool(data.get("is_typing", True))
+                if isinstance(conv_id, int):
                     async with AsyncSessionLocal() as db:
                         member_ids = await _get_conversation_member_ids(db, conv_id)
-                    await manager.send_typing(
-                        member_ids, conv_id, user_id, username, full_name, is_typing
-                    )
+                    if user_id in member_ids:
+                        await manager.send_typing(
+                            member_ids, conv_id, user_id, username, full_name, is_typing
+                        )
 
             elif action == "read":
                 conv_id = data.get("conversation_id")
-                if conv_id:
+                if isinstance(conv_id, int):
                     async with AsyncSessionLocal() as db:
+                        member_ids = await _get_conversation_member_ids(db, conv_id)
+                        if user_id not in member_ids:
+                            continue
                         # Update last_read_at
                         await db.execute(
                             update(ConversationMember)
@@ -980,7 +1030,6 @@ async def websocket_endpoint(
                         await db.commit()
 
                         if last_msg_id:
-                            member_ids = await _get_conversation_member_ids(db, conv_id)
                             await manager.send_read_receipt(
                                 member_ids, conv_id, user_id, username, full_name, last_msg_id
                             )

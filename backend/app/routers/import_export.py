@@ -20,6 +20,11 @@ from app.models.user import AppUser, UserRole
 from app.middleware.auth import require_roles
 from app.utils.audit_helper import log_audit
 from app.utils.lock_helper import check_month_locked
+from app.utils.security_guards import (
+    validate_upload_bytes, compute_backup_checksum, verify_backup_checksum,
+    EXCEL_IMPORT_EXTENSIONS, JSON_BACKUP_EXTENSIONS,
+    MAX_EXCEL_UPLOAD_BYTES, MAX_BACKUP_UPLOAD_BYTES,
+)
 from app.services.nu_shift import is_nu_dynamic_shift_code, build_nu_shift_day_results
 
 router = APIRouter(prefix="/import-export", tags=["Import/Export"])
@@ -350,8 +355,9 @@ async def preview_import_attendance(
 ):
     """Đọc trước file chấm công: tự động nhận diện tháng/ngày, kiểm tra trùng lặp & khóa sổ (không ghi DB)."""
     content = await file.read()
-    parsed_rows = _parse_attendance_file(content, file.filename or "")
-    analysis = await _analyze_parsed_attendance(db, parsed_rows, file.filename or "")
+    safe_name, _ = validate_upload_bytes(content, file.filename, EXCEL_IMPORT_EXTENSIONS, MAX_EXCEL_UPLOAD_BYTES)
+    parsed_rows = _parse_attendance_file(content, safe_name)
+    analysis = await _analyze_parsed_attendance(db, parsed_rows, safe_name)
     return {k: v for k, v in analysis.items() if not k.startswith("_")}
 
 
@@ -368,8 +374,9 @@ async def import_attendance(
     KHÔNG ảnh hưởng WorkSchedule (ca làm), XOvertimeConfig (tăng ca), MealApproval hay dữ liệu ngày khác."""
     try:
         content = await file.read()
-        parsed_rows = _parse_attendance_file(content, file.filename or "")
-        analysis = await _analyze_parsed_attendance(db, parsed_rows, file.filename or "")
+        safe_name, _ = validate_upload_bytes(content, file.filename, EXCEL_IMPORT_EXTENSIONS, MAX_EXCEL_UPLOAD_BYTES)
+        parsed_rows = _parse_attendance_file(content, safe_name)
+        analysis = await _analyze_parsed_attendance(db, parsed_rows, safe_name)
 
         if analysis["locked_months"]:
             locked_str = ", ".join(analysis["locked_months"])
@@ -767,12 +774,19 @@ async def backup_database(
     filename = f"hieploi_backup_{now_str}.json"
 
     meta = {
-        "version": "3.0",
+        "version": "3.1",
         "created_at": datetime.utcnow().isoformat(),
         "created_by": current_user.username,
         "table_count": len(tables_to_backup),
+        "integrity_sha256": compute_backup_checksum(tables_data),
         "tables": tables_data,
     }
+
+    await log_audit(
+        db, "database", filename, "BACKUP", current_user.username,
+        notes=f"Sao lưu dữ liệu ({len(tables_to_backup)} bảng)"
+    )
+    await db.commit()
 
     json_bytes = json.dumps(meta, ensure_ascii=False).encode('utf-8')
     return Response(
@@ -811,13 +825,20 @@ async def restore_database(
         raise HTTPException(400, "Chế độ restore không hợp lệ (chỉ hỗ trợ 'replace' hoặc 'merge').")
 
     content = await file.read()
+    validate_upload_bytes(content, file.filename, JSON_BACKUP_EXTENSIONS, MAX_BACKUP_UPLOAD_BYTES)
     try:
         backup = json.loads(content.decode("utf-8"))
     except Exception:
         raise HTTPException(400, "File không hợp lệ. Phải là file JSON backup.")
 
-    if "tables" not in backup or not isinstance(backup["tables"], dict):
+    if not isinstance(backup, dict) or "tables" not in backup or not isinstance(backup["tables"], dict):
         raise HTTPException(400, "File backup không có dữ liệu bảng hợp lệ (tables).")
+
+    if not verify_backup_checksum(backup):
+        raise HTTPException(
+            400,
+            "Chữ ký toàn vẹn SHA-256 của file backup không khớp! File có thể đã bị chỉnh sửa hoặc hỏng dữ liệu.",
+        )
 
     tables_data = backup["tables"]
     restored = {}
@@ -957,7 +978,7 @@ async def restore_database(
                         if restore_mode == "replace":
                             update_data = {k: v for k, v in row_data.items() if k not in ("id", "username")}
                             if update_data:
-                                set_clause = ", ".join([f"{k} = :{k}" for k in update_data.keys()])
+                                set_clause = ", ".join([f'"{k}" = :{k}' for k in update_data.keys()])
                                 update_data["_target_id"] = actual_uid
                                 async with db.begin_nested():
                                     await db.execute(
@@ -971,7 +992,8 @@ async def restore_database(
                         row_data.pop("id", None)
 
                     cols = list(row_data.keys())
-                    stmt = f"INSERT INTO app_users ({', '.join(cols)}) VALUES ({', '.join(f':{c}' for c in cols)}) RETURNING id"
+                    quoted_cols = ", ".join(f'"{c}"' for c in cols)
+                    stmt = f"INSERT INTO app_users ({quoted_cols}) VALUES ({', '.join(f':{c}' for c in cols)}) RETURNING id"
                     try:
                         async with db.begin_nested():
                             ins_res = await db.execute(text(stmt), row_data)
@@ -1052,7 +1074,7 @@ async def restore_database(
 
             count = 0
             for col_key, batch_rows in grouped_rows.items():
-                col_names = ", ".join(col_key)
+                col_names = ", ".join(f'"{c}"' for c in col_key)
                 placeholders = ", ".join([f":{c}" for c in col_key])
                 stmt = text(f'INSERT INTO "{table_name}" ({col_names}) VALUES ({placeholders})')
 
@@ -1092,6 +1114,11 @@ async def restore_database(
             except Exception:
                 pass
 
+        await log_audit(
+            db, "database", file.filename or "backup.json", "RESTORE", current_user.username,
+            after_data={"mode": restore_mode, "total_records": sum(restored.values())},
+            notes=f"Khôi phục dữ liệu (mode={restore_mode}, {sum(restored.values())} bản ghi)"
+        )
         await db.commit()
 
         return {
@@ -1105,11 +1132,11 @@ async def restore_database(
     except HTTPException:
         await db.rollback()
         raise
-    except Exception as e:
+    except Exception:
         await db.rollback()
         import traceback
         print("RESTORE ERROR:", traceback.format_exc())
-        raise HTTPException(status_code=500, detail=f"Lỗi khi restore dữ liệu: {str(e)}")
+        raise HTTPException(status_code=500, detail="Lỗi khi khôi phục dữ liệu từ file backup. Vui lòng kiểm tra file hoặc nhật ký máy chủ.")
 @router.get("/export-meal-allowance")
 async def export_meal_allowance(
     start_date: date = Query(...),

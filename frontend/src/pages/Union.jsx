@@ -11,23 +11,24 @@ import {
 } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import dayjs from 'dayjs';
+import { PageHeader, KpiGrid, KpiCard, normalizeSearchText } from '../components/Common/PageShell';
 import api from '../api/client';
 import useAuthStore from '../stores/authStore';
 
 const { Option } = Select;
 
 const CATEGORY_LABELS = {
-  doan_phi: { text: 'Đoàn phí', color: '#3b82f6' },
-  kinh_phi: { text: 'Kinh phí', color: '#8b5cf6' },
-  luong_bch: { text: 'Lương BCH', color: '#f59e0b' },
-  phi_ql: { text: 'Phí QL', color: '#6b7280' },
-  lai: { text: 'Lãi', color: '#10b981' },
-  rut_sec: { text: 'Rút Séc', color: '#ef4444' },
-  thuong_le: { text: 'Thưởng lễ', color: '#ec4899' },
-  tham_hoi: { text: 'Thăm hỏi', color: '#f97316' },
-  nop_cap_tren: { text: 'Nộp cấp trên', color: '#64748b' },
-  phi_ck: { text: 'Phí CK', color: '#9ca3af' },
-  other: { text: 'Khác', color: '#94a3b8' },
+  doan_phi: { text: 'Đoàn phí', color: 'blue' },
+  kinh_phi: { text: 'Kinh phí', color: 'purple' },
+  luong_bch: { text: 'Lương BCH', color: 'gold' },
+  phi_ql: { text: 'Phí QL', color: 'default' },
+  lai: { text: 'Lãi', color: 'green' },
+  rut_sec: { text: 'Rút Séc', color: 'red' },
+  thuong_le: { text: 'Thưởng lễ', color: 'magenta' },
+  tham_hoi: { text: 'Thăm hỏi', color: 'orange' },
+  nop_cap_tren: { text: 'Nộp cấp trên', color: 'cyan' },
+  phi_ck: { text: 'Phí CK', color: 'default' },
+  other: { text: 'Khác', color: 'default' },
 };
 
 const EVENT_TYPE_LABELS = {
@@ -44,11 +45,11 @@ const EVENT_TYPE_LABELS = {
 };
 
 const POSITION_MAP = {
-  chu_tich: { text: 'Chủ tịch', color: '#ef4444' },
-  pho_chu_tich: { text: 'Phó chủ tịch', color: '#f97316' },
-  thu_quy: { text: 'Thủ quỹ', color: '#8b5cf6' },
-  uy_vien_bch: { text: 'Ủy viên BCH', color: '#f59e0b' },
-  doan_vien: { text: 'Đoàn viên', color: '#6b7280' },
+  chu_tich: { text: 'Chủ tịch', color: 'red' },
+  pho_chu_tich: { text: 'Phó chủ tịch', color: 'orange' },
+  thu_quy: { text: 'Thủ quỹ', color: 'purple' },
+  uy_vien_bch: { text: 'Ủy viên BCH', color: 'gold' },
+  doan_vien: { text: 'Đoàn viên', color: 'default' },
 };
 
 function fmt(n) {
@@ -127,9 +128,9 @@ function TransactionTab({ year }) {
       title: 'Hình thức', dataIndex: 'transaction_type', width: 90, align: 'center',
       render: (v) => v === 'bank' ? <Tag icon={<BankOutlined />} color="blue">NH</Tag> : <Tag icon={<WalletOutlined />} color="green">TM</Tag>,
     },
-    { title: 'Thu', dataIndex: 'deposit', width: 130, align: 'right', render: (v) => v > 0 ? <span style={{ color: '#10b981', fontWeight: 600 }}>{fmt(v)}</span> : '—' },
-    { title: 'Chi', dataIndex: 'withdrawal', width: 130, align: 'right', render: (v) => v > 0 ? <span style={{ color: '#ef4444', fontWeight: 600 }}>{fmt(v)}</span> : '—' },
-    { title: 'Số dư', dataIndex: 'balance', width: 140, align: 'right', render: (v) => <b style={{ color: '#1e293b' }}>{fmt(v)}</b> },
+    { title: 'Thu', dataIndex: 'deposit', width: 130, align: 'right', render: (v) => v > 0 ? <span style={{ color: 'var(--hl-green)', fontWeight: 600 }}>{fmt(v)}</span> : '—' },
+    { title: 'Chi', dataIndex: 'withdrawal', width: 130, align: 'right', render: (v) => v > 0 ? <span style={{ color: 'var(--hl-red)', fontWeight: 600 }}>{fmt(v)}</span> : '—' },
+    { title: 'Số dư', dataIndex: 'balance', width: 140, align: 'right', render: (v) => <b style={{ color: 'var(--text-main)' }}>{fmt(v)}</b> },
     ...(isAdmin ? [{
       title: '', width: 80, fixed: 'right',
       render: (_, r) => (
@@ -144,37 +145,29 @@ function TransactionTab({ year }) {
   ];
 
   return (
-    <div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, marginBottom: 16 }}>
-        <div style={{ background: 'linear-gradient(135deg, #dbeafe, #eff6ff)', border: '1px solid #bfdbfe', borderRadius: 10, padding: '14px 16px' }}>
-          <div style={{ fontSize: 11, color: '#3b82f6', fontWeight: 600, marginBottom: 4 }}>SỐ DƯ NGÂN HÀNG</div>
-          <div style={{ fontSize: 22, fontWeight: 700, color: '#1e40af' }}>{fmt(summary?.bank_balance || 0)}<span style={{ fontSize: 12, fontWeight: 400 }}> đ</span></div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <KpiGrid cols={4}>
+        <KpiCard label="Số dư ngân hàng" value={`${fmt(summary?.bank_balance || 0)} đ`} icon={<BankOutlined />} tone="blue" />
+        <KpiCard label="Tổng thu" value={`${fmt(totals.deposit)} đ`} icon={<DollarOutlined />} tone="green" />
+        <KpiCard label="Tổng chi" value={`${fmt(totals.withdrawal)} đ`} icon={<DollarOutlined />} tone="red" />
+        <KpiCard label="Tồn quỹ tiền mặt" value={`${fmt(summary?.cash_balance || 0)} đ`} icon={<WalletOutlined />} tone="purple" />
+      </KpiGrid>
+      <div className="hl-toolbar">
+        <div className="hl-toolbar-group">
+          <Select value={filterType} onChange={setFilterType} allowClear placeholder="Hình thức" style={{ width: 145 }}>
+            <Option value="bank">Ngân hàng</Option>
+            <Option value="cash">Tiền mặt</Option>
+          </Select>
+          <Select value={filterQuarter} onChange={setFilterQuarter} allowClear placeholder="Quý" style={{ width: 110 }}>
+            <Option value="Q1">Q1</Option><Option value="Q2">Q2</Option><Option value="Q3">Q3</Option><Option value="Q4">Q4</Option>
+          </Select>
         </div>
-        <div style={{ background: 'linear-gradient(135deg, #dcfce7, #f0fdf4)', border: '1px solid #bbf7d0', borderRadius: 10, padding: '14px 16px' }}>
-          <div style={{ fontSize: 11, color: '#16a34a', fontWeight: 600, marginBottom: 4 }}>TỔNG THU</div>
-          <div style={{ fontSize: 22, fontWeight: 700, color: '#15803d' }}>{fmt(totals.deposit)}<span style={{ fontSize: 12, fontWeight: 400 }}> đ</span></div>
-        </div>
-        <div style={{ background: 'linear-gradient(135deg, #fee2e2, #fef2f2)', border: '1px solid #fecaca', borderRadius: 10, padding: '14px 16px' }}>
-          <div style={{ fontSize: 11, color: '#dc2626', fontWeight: 600, marginBottom: 4 }}>TỔNG CHI</div>
-          <div style={{ fontSize: 22, fontWeight: 700, color: '#b91c1c' }}>{fmt(totals.withdrawal)}<span style={{ fontSize: 12, fontWeight: 400 }}> đ</span></div>
-        </div>
-        <div style={{ background: 'linear-gradient(135deg, #f3e8ff, #faf5ff)', border: '1px solid #e9d5ff', borderRadius: 10, padding: '14px 16px' }}>
-          <div style={{ fontSize: 11, color: '#7c3aed', fontWeight: 600, marginBottom: 4 }}>TỒN QUỸ TIỀN MẶT</div>
-          <div style={{ fontSize: 22, fontWeight: 700, color: '#6d28d9' }}>{fmt(summary?.cash_balance || 0)}<span style={{ fontSize: 12, fontWeight: 400 }}> đ</span></div>
+        <div className="hl-toolbar-group">
+          <Tag style={{ margin: 0 }}>{transactions.length} giao dịch</Tag>
+          {isAdmin && <Button type="primary" icon={<PlusOutlined />} onClick={() => setTxModal({})}>Thêm giao dịch</Button>}
         </div>
       </div>
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12 }}>
-        <Select value={filterType} onChange={setFilterType} allowClear placeholder="Hình thức" style={{ width: 140 }}>
-          <Option value="bank">🏦 Ngân hàng</Option>
-          <Option value="cash">💵 Tiền mặt</Option>
-        </Select>
-        <Select value={filterQuarter} onChange={setFilterQuarter} allowClear placeholder="Quý" style={{ width: 110 }}>
-          <Option value="Q1">Q1</Option><Option value="Q2">Q2</Option><Option value="Q3">Q3</Option><Option value="Q4">Q4</Option>
-        </Select>
-        <div style={{ flex: 1 }} />
-        <Tag color="default" style={{ fontSize: 12 }}>{transactions.length} giao dịch</Tag>
-        {isAdmin && <Button type="primary" icon={<PlusOutlined />} onClick={() => setTxModal({})} style={{ background: '#276EF1' }}>Thêm giao dịch</Button>}
-      </div>      <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+      <div className="hl-surface-card">
         <Table columns={columns} dataSource={transactions} rowKey="id" loading={isLoading} size="small"
           pagination={{ pageSize: 50 }} scroll={{ x: 900 }}
           locale={{ emptyText: 'Chưa có dữ liệu. Nhấn "Import Excel" để nhập.' }} />
@@ -328,43 +321,42 @@ function EventsTab({ year }) {
     }] : []),
   ];
   return (
-    <div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, marginBottom: 16 }}>
-        <div style={{ background: 'linear-gradient(135deg, #fef3c7, #fffbeb)', border: '1px solid #fde68a', borderRadius: 10, padding: '14px 16px' }}>
-          <div style={{ fontSize: 11, color: '#d97706', fontWeight: 600, marginBottom: 4 }}>SỐ SỰ KIỆN</div>
-          <div style={{ fontSize: 26, fontWeight: 700, color: '#b45309' }}>{events.length}</div>
-        </div>
-        <div style={{ background: 'linear-gradient(135deg, #dbeafe, #eff6ff)', border: '1px solid #bfdbfe', borderRadius: 10, padding: '14px 16px' }}>
-          <div style={{ fontSize: 11, color: '#2563eb', fontWeight: 600, marginBottom: 4 }}>TỔNG CHI THƯỞNG</div>
-          <div style={{ fontSize: 22, fontWeight: 700, color: '#1d4ed8' }}>{fmt(totalAmount)}<span style={{ fontSize: 12, fontWeight: 400 }}> đ</span></div>
-        </div>
-        <div style={{ background: 'linear-gradient(135deg, #dcfce7, #f0fdf4)', border: '1px solid #bbf7d0', borderRadius: 10, padding: '14px 16px' }}>
-          <div style={{ fontSize: 11, color: '#16a34a', fontWeight: 600, marginBottom: 4 }}>TỔNG ĐOÀN VIÊN</div>
-          <div style={{ fontSize: 26, fontWeight: 700, color: '#15803d' }}>{totalMembers}</div>
-        </div>
-      </div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-        <div style={{ fontSize: 13, color: '#6b7280' }}>{events.length} sự kiện trong năm {year}</div>
-        {isAdmin && <Button icon={<PlusOutlined />} onClick={() => setCreateModal(true)}>Tạo sự kiện</Button>}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <KpiGrid cols={3}>
+        <KpiCard label="Số sự kiện" value={events.length} sub={`Năm ${year}`} icon={<GiftOutlined />} tone="orange" />
+        <KpiCard label="Tổng chi thưởng" value={`${fmt(totalAmount)} đ`} sub="Toàn bộ sự kiện" icon={<DollarOutlined />} tone="blue" />
+        <KpiCard label="Tổng lượt nhận" value={totalMembers} sub="Đoàn viên tham gia" icon={<UsergroupAddOutlined />} tone="green" />
+      </KpiGrid>
+      <div className="hl-toolbar">
+        <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{events.length} sự kiện trong năm {year}</div>
+        {isAdmin && <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateModal(true)}>Tạo sự kiện</Button>}
       </div>
       {isLoading ? <div style={{ textAlign: 'center', padding: 40 }}><Spin size="large" /></div>
       : events.length === 0 ? <Empty description="Chưa có sự kiện nào" />
       : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 12, marginBottom: 20 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 12 }}>
           {events.map((ev) => {
             const meta = EVENT_TYPE_LABELS[ev.event_type] || EVENT_TYPE_LABELS.other;
             const isSelected = selectedEvent?.id === ev.id;
             return (
-              <div key={ev.id} onClick={() => setSelectedEvent(isSelected ? null : ev)}
-                style={{ background: isSelected ? '#f0f5ff' : '#fff', border: isSelected ? '2px solid #276EF1' : '1px solid #e5e7eb', borderRadius: 10, padding: '14px 16px', cursor: 'pointer', transition: 'all 0.2s' }}
-                onMouseEnter={(e) => { if (!isSelected) e.currentTarget.style.borderColor = '#93c5fd'; }}
-                onMouseLeave={(e) => { if (!isSelected) e.currentTarget.style.borderColor = '#e5e7eb'; }}>
+              <div
+                key={ev.id}
+                onClick={() => setSelectedEvent(isSelected ? null : ev)}
+                style={{
+                  background: isSelected ? 'var(--brand-primary-light)' : 'var(--bg-surface)',
+                  border: isSelected ? '1.5px solid var(--brand-primary)' : '1px solid var(--border-color)',
+                  borderRadius: 10,
+                  padding: '14px 16px',
+                  cursor: 'pointer',
+                  transition: 'border-color 0.14s ease, background-color 0.14s ease',
+                }}
+              >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <span style={{ fontSize: 22 }}>{meta.icon}</span>
                     <div>
-                      <div style={{ fontWeight: 600, fontSize: 13, color: '#1e293b' }}>{ev.event_name}</div>
-                      <Tag color={meta.color} style={{ fontSize: 10, marginTop: 4, borderRadius: 4 }}>{meta.text}</Tag>
+                      <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--text-main)' }}>{ev.event_name}</div>
+                      <Tag color={meta.color} style={{ fontSize: 10.5, marginTop: 4 }}>{meta.text}</Tag>
                     </div>
                   </div>
                   {isAdmin && (
@@ -375,36 +367,37 @@ function EventsTab({ year }) {
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 12 }}>
                   <div>
-                    <div style={{ fontSize: 10, color: '#9ca3af' }}>Số người</div>
-                    <div style={{ fontWeight: 700, fontSize: 16, color: '#374151' }}>{ev.total_members}
-                      <span style={{ fontSize: 11, fontWeight: 400, color: '#9ca3af', marginLeft: 4 }}>({ev.total_male}♂ {ev.total_female}♀)</span>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Số người</div>
+                    <div style={{ fontWeight: 700, fontSize: 16, color: 'var(--text-main)' }}>{ev.total_members}
+                      <span style={{ fontSize: 11, fontWeight: 400, color: 'var(--text-muted)', marginLeft: 4 }}>({ev.total_male}♂ {ev.total_female}♀)</span>
                     </div>
                   </div>
                   <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontSize: 10, color: '#9ca3af' }}>Tổng tiền</div>
-                    <div style={{ fontWeight: 700, fontSize: 16, color: '#059669' }}>{fmt(ev.total_amount)}đ</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Tổng tiền</div>
+                    <div style={{ fontWeight: 700, fontSize: 16, color: 'var(--hl-green)' }}>{fmt(ev.total_amount)}đ</div>
                   </div>
                 </div>
                 {ev.amount_per_person > 0 && (
-                  <div style={{ marginTop: 8, fontSize: 11, color: '#6b7280', background: '#f8fafc', borderRadius: 6, padding: '4px 8px', textAlign: 'center' }}>
-                    {fmt(ev.amount_per_person)}đ / người
+                  <div style={{ marginTop: 8, fontSize: 11.5, color: 'var(--text-secondary)', background: 'var(--bg-subtle)', border: '1px solid var(--border-color)', borderRadius: 6, padding: '4px 8px', textAlign: 'center' }}>
+                    {fmt(ev.amount_per_person)} đ / người
                   </div>
                 )}
               </div>
             );
           })}
         </div>
-      )}      {selectedEvent && (
-        <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 10, overflow: 'hidden' }}>
-          <div style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      )}
+      {selectedEvent && (
+        <div className="hl-surface-card">
+          <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border-color)', background: 'var(--bg-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <div>
-              <span style={{ fontWeight: 600, fontSize: 14 }}>{selectedEvent.event_name}</span>
-              <span style={{ color: '#9ca3af', fontSize: 12, marginLeft: 8 }}>— {members.length} đoàn viên</span>
+              <span style={{ fontWeight: 700, fontSize: 14, color: 'var(--text-main)' }}>{selectedEvent.event_name}</span>
+              <span style={{ color: 'var(--text-muted)', fontSize: 12, marginLeft: 8 }}>— {members.length} đoàn viên</span>
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
               {isAdmin && (
                 <>
-                  <Button size="small" icon={<ThunderboltOutlined />} type="primary" onClick={() => setBulkModal(true)} style={{ background: '#276EF1' }}>
+                  <Button size="small" icon={<ThunderboltOutlined />} type="primary" onClick={() => setBulkModal(true)}>
                     Phát từ DS đoàn viên
                   </Button>
                   <Button size="small" icon={<PlusOutlined />} onClick={() => setAddMemberModal(true)}>Thêm 1 người</Button>
@@ -522,7 +515,7 @@ function MembersTab() {
     { title: 'Ngày gia nhập', dataIndex: 'join_date', width: 120, render: (v) => v ? dayjs(v).format('DD/MM/YYYY') : '—' },
     {
       title: 'Trạng thái', dataIndex: 'is_active', width: 100, align: 'center',
-      render: (v, r) => <Switch size="small" checked={v} onChange={(val) => toggleMut.mutate({ id: r.id, is_active: val })} />,
+      render: (v, r) => <Switch size="small" checked={v} disabled={!isAdmin} onChange={(val) => toggleMut.mutate({ id: r.id, is_active: val })} />,
     },
     ...(isAdmin ? [{
       title: '', width: 80, fixed: 'right',
@@ -538,52 +531,40 @@ function MembersTab() {
     }] : []),
   ];
   return (
-    <div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, marginBottom: 16 }}>
-        <div style={{ background: 'linear-gradient(135deg, #dbeafe, #eff6ff)', border: '1px solid #bfdbfe', borderRadius: 10, padding: '14px 16px' }}>
-          <div style={{ fontSize: 11, color: '#3b82f6', fontWeight: 600, marginBottom: 4 }}>TỔNG ĐOÀN VIÊN</div>
-          <div style={{ fontSize: 26, fontWeight: 700, color: '#1d4ed8' }}>{members.length}</div>
-        </div>
-        <div style={{ background: 'linear-gradient(135deg, #dcfce7, #f0fdf4)', border: '1px solid #bbf7d0', borderRadius: 10, padding: '14px 16px' }}>
-          <div style={{ fontSize: 11, color: '#16a34a', fontWeight: 600, marginBottom: 4 }}>ĐANG HOẠT ĐỘNG</div>
-          <div style={{ fontSize: 26, fontWeight: 700, color: '#15803d' }}>{activeMembers.length}</div>
-        </div>
-        <div style={{ background: 'linear-gradient(135deg, #fef3c7, #fffbeb)', border: '1px solid #fde68a', borderRadius: 10, padding: '14px 16px' }}>
-          <div style={{ fontSize: 11, color: '#d97706', fontWeight: 600, marginBottom: 4 }}>THÀNH VIÊN BCH</div>
-          <div style={{ fontSize: 26, fontWeight: 700, color: '#b45309' }}>{bchMembers.length}</div>
-        </div>
-        <div style={{ background: 'linear-gradient(135deg, #f3e8ff, #faf5ff)', border: '1px solid #e9d5ff', borderRadius: 10, padding: '14px 16px' }}>
-          <div style={{ fontSize: 11, color: '#7c3aed', fontWeight: 600, marginBottom: 4 }}>QUỸ LƯƠNG BCH/THÁNG</div>
-          <div style={{ fontSize: 18, fontWeight: 700, color: '#6d28d9' }}>{fmt(monthlyBCH)}<span style={{ fontSize: 11 }}>đ</span></div>
-        </div>
-      </div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <KpiGrid cols={4}>
+        <KpiCard label="Tổng đoàn viên" value={members.length} icon={<UsergroupAddOutlined />} tone="blue" />
+        <KpiCard label="Đang hoạt động" value={activeMembers.length} icon={<UsergroupAddOutlined />} tone="green" />
+        <KpiCard label="Thành viên BCH" value={bchMembers.length} icon={<GiftOutlined />} tone="orange" />
+        <KpiCard label="Quỹ lương BCH/tháng" value={`${fmt(monthlyBCH)} đ`} icon={<DollarOutlined />} tone="purple" />
+      </KpiGrid>
       {bchMembers.length > 0 && (
-        <div style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 10, padding: '12px 16px', marginBottom: 16 }}>
-          <div style={{ fontSize: 12, fontWeight: 600, color: '#92400e', marginBottom: 8 }}>BAN CHẤP HÀNH</div>
+        <div className="hl-notice-bar" style={{ flexDirection: 'column', alignItems: 'flex-start', padding: '12px 16px' }}>
+          <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--hl-orange)', letterSpacing: '0.04em' }}>BAN CHẤP HÀNH CÔNG ĐOÀN</div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            {bchMembers.map(m => {
+            {bchMembers.map((m) => {
               const p = POSITION_MAP[m.position] || POSITION_MAP.doan_vien;
               return (
-                <div key={m.id} style={{ background: '#fff', border: '1px solid #fde68a', borderRadius: 8, padding: '6px 12px', display: 'flex', alignItems: 'center', gap: 6 }}>
-                  {m.gender === 'male' ? <ManOutlined style={{ color: '#3b82f6', fontSize: 12 }} /> : <WomanOutlined style={{ color: '#ec4899', fontSize: 12 }} />}
-                  <span style={{ fontWeight: 600, fontSize: 13 }}>{m.full_name}</span>
+                <div key={m.id} style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-color)', borderRadius: 8, padding: '5px 11px', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {m.gender === 'male' ? <ManOutlined style={{ color: 'var(--brand-primary)', fontSize: 12 }} /> : <WomanOutlined style={{ color: '#ec4899', fontSize: 12 }} />}
+                  <span style={{ fontWeight: 600, fontSize: 12.5, color: 'var(--text-main)' }}>{m.full_name}</span>
                   <Tag color={p.color} style={{ fontSize: 10, margin: 0 }}>{p.text}</Tag>
-                  {m.bch_monthly_salary > 0 && <span style={{ fontSize: 11, color: '#d97706' }}>{fmt(m.bch_monthly_salary)}đ</span>}
+                  {m.bch_monthly_salary > 0 && <span style={{ fontSize: 11.5, color: 'var(--hl-orange)', fontWeight: 600 }}>{fmt(m.bch_monthly_salary)}đ</span>}
                 </div>
               );
             })}
           </div>
         </div>
       )}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-        <div style={{ fontSize: 13, color: '#6b7280' }}>{members.length} đoàn viên</div>
+      <div className="hl-toolbar">
+        <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{members.length} đoàn viên</div>
         {isAdmin && (
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => { setModal({}); form.resetFields(); }} style={{ background: '#276EF1' }}>
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => { setModal({}); form.resetFields(); }}>
             Thêm đoàn viên
           </Button>
         )}
       </div>
-      <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+      <div className="hl-surface-card">
         <Table columns={columns} dataSource={members} rowKey="id" loading={isLoading} size="small" pagination={{ pageSize: 50 }} scroll={{ x: 800 }} />
       </div>
       <Modal title={<><UsergroupAddOutlined style={{ color: '#276EF1', marginRight: 8 }} />{modal?.id ? 'Sửa đoàn viên' : 'Thêm đoàn viên'}</>}
@@ -618,7 +599,8 @@ function MembersTab() {
 export default function Union() {
   const { user } = useAuthStore();
   const isAdmin = user?.role === 'admin';
-  const [year, setYear] = useState(2026);
+  const [year, setYear] = useState(dayjs().year());
+  const yearOptions = Array.from({ length: 5 }, (_, i) => dayjs().year() - 2 + i);
   const qc = useQueryClient();
 
   const importMut = useMutation({
@@ -655,34 +637,25 @@ export default function Union() {
   ];
 
   return (
-    <div style={{ padding: '20px 24px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-        <div>
-          <div style={{ fontSize: 22, fontWeight: 700, color: '#111827', display: 'flex', alignItems: 'center', gap: 8 }}>
-            <UsergroupAddOutlined style={{ color: '#276EF1' }} />
-            Quản lý Công đoàn
-          </div>
-          <div style={{ fontSize: 13, color: '#6b7280', marginTop: 2 }}>
-            ĐACS Công ty TNHH Hiệp Lợi — Sổ tài chính & sự kiện
-          </div>
-        </div>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <Select value={year} onChange={setYear} style={{ width: 100 }}>
-            <Option value={2024}>2024</Option>
-            <Option value={2025}>2025</Option>
-            <Option value={2026}>2026</Option>
-          </Select>
-          {isAdmin && (
-            <Upload accept=".xls,.xlsx" showUploadList={false}
-              beforeUpload={(file) => { importMut.mutate(file); return false; }}>
-              <Button icon={<FileExcelOutlined />} loading={importMut.isPending}
-                style={{ background: '#059669', borderColor: '#059669', color: '#fff' }}>
-                Import Excel CĐ
-              </Button>
-            </Upload>
-          )}
-        </div>
-      </div>
+    <div className="hl-page">
+      <PageHeader
+        title="Quản lý Công đoàn"
+        subtitle="ĐACS Công ty TNHH Hiệp Lợi — Sổ thu chi tài chính, sự kiện & đoàn viên"
+        extra={
+          <>
+            <Select value={year} onChange={setYear} style={{ width: 110 }}>
+              {yearOptions.map((y) => <Option key={y} value={y}>Năm {y}</Option>)}
+            </Select>
+            {isAdmin && (
+              <Upload accept=".xls,.xlsx" showUploadList={false} beforeUpload={(file) => { importMut.mutate(file); return false; }}>
+                <Button icon={<FileExcelOutlined />} type="primary" loading={importMut.isPending}>
+                  Import Excel CĐ
+                </Button>
+              </Upload>
+            )}
+          </>
+        }
+      />
       <Tabs items={tabItems} defaultActiveKey="transactions" size="middle" />
     </div>
   );

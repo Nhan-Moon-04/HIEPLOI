@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { DatePicker, Select, Input, Spin, Tooltip, Button } from 'antd';
+import { DatePicker, Select, Input, Spin, Tooltip, Button, message } from 'antd';
 import {
   ClockCircleOutlined,
   DownloadOutlined,
@@ -115,17 +115,22 @@ export default function Attendance() {
     ];
   }, [monthKey]);
 
+  const [quickIssue, setQuickIssue] = useState('all'); // all | forgot | absent | early
+
   const filteredRows = useMemo(() => {
     const rows = s.rows || [];
     const tokens = normalizeSearchText(searchTerm).trim().split(/\s+/).filter(Boolean);
-    if (tokens.length === 0) return rows;
     return rows.filter((row) => {
+      if (quickIssue === 'forgot' && !(row.summary?.total_forgot_scan > 0)) return false;
+      if (quickIssue === 'absent' && !(row.summary?.total_absent > 0)) return false;
+      if (quickIssue === 'early' && !(row.summary?.total_early_leave > 0)) return false;
+      if (tokens.length === 0) return true;
       const haystack = normalizeSearchText(
         `${row.employee_code || ''} ${row.full_name || ''} ${row.default_shift_code || ''} ${row.department || ''}`
       );
       return tokens.every((token) => haystack.includes(token));
     });
-  }, [s.rows, searchTerm]);
+  }, [s.rows, searchTerm, quickIssue]);
 
   const firstRowDayMap = useMemo(() => {
     const map = new Map();
@@ -147,21 +152,23 @@ export default function Attendance() {
     return map;
   }, [filteredRows]);
 
-  const { totalPresent, totalAbsent, totalEarly } = useMemo(() => {
+  const { totalPresent, totalAbsent, totalEarly, totalForgot } = useMemo(() => {
     let present = 0;
     let absent = 0;
     let early = 0;
+    let forgot = 0;
     for (const r of filteredRows) {
       present += r.summary?.total_present || 0;
       absent += r.summary?.total_absent || 0;
       early += r.summary?.total_early_leave || 0;
+      forgot += r.summary?.total_forgot_scan || 0;
     }
-    return { totalPresent: present, totalAbsent: absent, totalEarly: early };
+    return { totalPresent: present, totalAbsent: absent, totalEarly: early, totalForgot: forgot };
   }, [filteredRows]);
 
   const totalRows = s.rows?.length || 0;
   const isSearchActive = searchTerm.trim().length > 0;
-  const hasActiveFilters = Boolean(dateRange || dept || isSearchActive);
+  const hasActiveFilters = Boolean(dateRange || dept || isSearchActive || quickIssue !== 'all');
 
   const periodLabel = dateRange?.[0] && dateRange?.[1]
     ? dateRange[0].year() === dateRange[1].year()
@@ -191,8 +198,9 @@ export default function Attendance() {
       link.click();
       link.remove();
       window.URL.revokeObjectURL(url);
+      message.success('Đã xuất bảng chấm công Excel');
     } catch (error) {
-      console.error('Export attendance failed', error);
+      message.error(error.response?.data?.detail || 'Lỗi khi xuất file Excel chấm công');
     } finally {
       setExporting(false);
     }
@@ -267,27 +275,25 @@ export default function Attendance() {
           </div>
         </div>
         {!isWorker && (
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <Button
               icon={<WarningOutlined />}
               onClick={() => setForgotModalVisible(true)}
-              style={{ background: '#f59e0b', borderColor: '#f59e0b', color: '#fff', borderRadius: 7 }}
+              style={totalForgot > 0 ? { borderColor: 'var(--hl-orange)', color: 'var(--hl-orange)', background: 'var(--hl-orange-light)' } : undefined}
             >
-              Xử lý quên quẹt thẻ
+              Quên quẹt thẻ{totalForgot > 0 ? ` (${totalForgot})` : ''}
             </Button>
             <Button
               icon={<HistoryOutlined />}
               onClick={() => setFixedModalVisible(true)}
-              style={{ background: '#10b981', borderColor: '#10b981', color: '#fff', borderRadius: 7 }}
             >
-              Lịch sử sửa chấm công
+              Lịch sử sửa
             </Button>
             <Button
               icon={<DownloadOutlined />}
               type="primary"
               loading={exporting}
               onClick={handleExportExcel}
-              style={{ background: '#276EF1', borderColor: '#276EF1', borderRadius: 7 }}
             >
               Xuất Excel
             </Button>
@@ -355,6 +361,25 @@ export default function Attendance() {
             />
           </>
         )}
+        {!isWorker && (
+          <div className="hl-pill-group" style={{ marginLeft: 'auto' }}>
+            {[
+              { value: 'all', label: 'Tất cả' },
+              { value: 'forgot', label: 'Có quên quẹt' },
+              { value: 'absent', label: 'Có vắng' },
+              { value: 'early', label: 'Có về sớm' },
+            ].map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                className={`hl-pill${quickIssue === opt.value ? ' hl-pill--active' : ''}`}
+                onClick={() => setQuickIssue(opt.value)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        )}
         {hasActiveFilters && (
           <Button
             size="middle"
@@ -363,6 +388,7 @@ export default function Attendance() {
               setDateRange(null);
               setDept(null);
               setSearchTerm('');
+              setQuickIssue('all');
             }}
           >
             Xóa lọc

@@ -1,0 +1,218 @@
+/* ==========================================================================
+   HIỆP LỢI HR — PRECISION LEDGER DESIGN TOKENS (Ref: IMEX N / XNK v2)
+   Signature Deep Maritime Navy Rail · Porcelain Ledger Canvas · Crisp Hairlines
+   Full Light & Dark Parity · Tabular Numerals · WCAG AA Contrast
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* Typography System (Inter + Tabular Numerals, Full Vietnamese) */
+  --font-display: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+
+  /* Core Brand & Semantic HR Palette (Restrained Precision Maritime) */
+  --hl-blue: #154d86;
+  --hl-blue-hover: #0e3a68;
+  --hl-blue-light: #ebf3fb;
+
+  --hl-green: #0d736b;
+  --hl-green-hover: #095953;
+  --hl-green-light: #e9f6f4;
+
+  --hl-orange: #b45309;
+  --hl-orange-hover: #92400e;
+  --hl-orange-light: #fef6e7;
+
+  --hl-red: #be123c;
+  --hl-red-hover: #9f1239;
+  --hl-red-light: #fdf0f3;
+
+  --hl-purple: #6d28d9;
+  --hl-purple-light: #f3e8ff;
+
+  --brand-primary: var(--hl-primary, #154d86);
+  --brand-primary-hover: #0e3a68;
+  --brand-primary-light: #ebf3fb;
+  --brand-primary-soft: rgba(21, 77, 134, 0.08);
+  --brand-primary-ring: rgba(21, 77, 134, 0.2);
+  --brand-navy: #0c1d33;
+  --brand-navy-hover: #132c4c;
+
+  /* Light Workspace Surfaces ("Porcelain Ledger & Crisp Paper") */
+  --bg-app: #eef2f6;
+  --bg-canvas: #eef2f6;
+  --bg-surface: #ffffff;
+  --bg-card: #ffffff;
+  --bg-subtle: #f6f8fb;
+  --bg-hover: #eef2f7;
+  --row-hover: #f3f6fa;
+  --row-selected: #e8f1fb;
+  --border-color: #dbe2eb;
+  --border-strong: #c1ccd9;
+  --text-main: #111827;
+  --text-primary: #111827;
+  --text-secondary: #374151;
+  --text-muted: #4b5563;
+
+  /* Signature Deep Maritime Navy Sidebar Rail (exact XNK DNA) */
+  --sb-bg: #0c1d33;
+  --sb-surface: #122844;
+  --sb-text: #adc3db;
+  --sb-text-hover: #f8fafc;
+  --sb-muted: #6c87a6;
+  --sb-hover: rgba(255, 255, 255, 0.065);
+  --sb-active-bg: rgba(79, 163, 227, 0.17);
+  --sb-active-text: #ffffff;
+  --sb-active-accent: #5cb5f7;
+  --sb-border: rgba(148, 179, 212, 0.14);
+
+  /* Compact Desktop ERP Dimensions */
+  --header-height: 50px;
+  --sidebar-width: 236px;
+  --sidebar-collapsed: 60px;
+
+  /* Disciplined Radius Scale */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-full: 9999px;
+
+  /* Architectural Elevation (Subtle Crisp Depth) */
+  --shadow-xs: 0 1px 1px rgba(12, 29, 51, 0.035);
+  --shadow-sm: 0 1px 2px rgba(12, 29, 51, 0.05), 0 4px 10px -6px rgba(12, 29, 51, 0.07);
+  --shadow-md: 0 4px 12px -2px rgba(12, 29, 51, 0.09), 0 1px 3px rgba(12, 29, 51, 0.05);
+  --shadow-dropdown: 0 10px 24px -4px rgba(12, 29, 51, 0.16), 0 2px 6px rgba(12, 29, 51, 0.06);
+  --shadow-floating: 0 18px 36px -8px rgba(12, 29, 51, 0.2), 0 4px 12px rgba(12, 29, 51, 0.08);
+
+  /* Explicit Motion Primitives (No transition: all) */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --transition-ui: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+[data-theme="dark"],
+body.dark {
+  color-scheme: dark;
+
+  --hl-blue: #58aaf0;
+  --hl-blue-hover: #4296df;
+  --hl-blue-light: rgba(88, 170, 240, 0.15);
+
+  --hl-green: #2dd4bf;
+  --hl-green-hover: #14b8a6;
+  --hl-green-light: rgba(45, 212, 191, 0.14);
+
+  --hl-orange: #f59e0b;
+  --hl-orange-hover: #d97706;
+  --hl-orange-light: rgba(245, 158, 11, 0.15);
+
+  --hl-red: #fb7185;
+  --hl-red-hover: #f43f5e;
+  --hl-red-light: rgba(251, 113, 133, 0.15);
+
+  --hl-purple: #a78bfa;
+  --hl-purple-light: rgba(167, 139, 250, 0.16);
+
+  --brand-primary: var(--hl-primary-dark, #58aaf0);
+  --brand-primary-hover: #4296df;
+  --brand-primary-light: rgba(88, 170, 240, 0.15);
+  --brand-primary-soft: rgba(88, 170, 240, 0.15);
+  --brand-primary-ring: rgba(88, 170, 240, 0.28);
+  --brand-navy: #1d63a8;
+  --brand-navy-hover: #2574c2;
+
+  /* Dark Workspace Surfaces ("Deep Harbor Slate") */
+  --bg-app: #0b1220;
+  --bg-canvas: #0b1220;
+  --bg-surface: #111b2e;
+  --bg-card: #111b2e;
+  --bg-subtle: #162338;
+  --bg-hover: #1a2a42;
+  --row-hover: #17253b;
+  --row-selected: #182e4c;
+  --border-color: #22324b;
+  --border-strong: #324766;
+  --text-main: #f1f5f9;
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #93a6be;
+
+  --sb-bg: #08111f;
+  --sb-surface: #0f1b30;
+  --sb-text: #95abc4;
+  --sb-text-hover: #f8fafc;
+  --sb-muted: #607896;
+  --sb-hover: rgba(255, 255, 255, 0.055);
+  --sb-active-bg: rgba(88, 170, 240, 0.16);
+  --sb-active-text: #ffffff;
+  --sb-active-accent: #58aaf0;
+  --sb-border: #19263b;
+
+  --shadow-xs: 0 1px 1px rgba(0, 0, 0, 0.3);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.4), 0 4px 12px -6px rgba(0, 0, 0, 0.55);
+  --shadow-md: 0 6px 16px -3px rgba(0, 0, 0, 0.5);
+  --shadow-dropdown: 0 12px 28px -4px rgba(0, 0, 0, 0.65);
+  --shadow-floating: 0 20px 44px -8px rgba(0, 0, 0, 0.76);
+}
+
+/* Base Body & Accessibility Primitives */
+html,
+body {
+  font-family: var(--font-family);
+  background-color: var(--bg-app) !important;
+  color: var(--text-main) !important;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  touch-action: manipulation;
+}
+
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 12px;
+  z-index: 9999;
+  padding: 8px 14px;
+  background: var(--brand-primary);
+  color: #ffffff;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: var(--shadow-md);
+}
+.skip-link:focus {
+  top: 10px;
+}
+
+[data-theme="dark"] .skip-link,
+body.dark .skip-link {
+  background: #1d63a8;
+  color: #ffffff;
+}
+
+/* Crisp Keyboard Focus Ring (WCAG 2.2) */
+:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+
+/* Reduced Motion Respect */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.tabular-nums,
+table td,
+table th {
+  font-variant-numeric: tabular-nums;
+}
