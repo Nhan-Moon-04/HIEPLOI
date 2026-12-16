@@ -27,6 +27,7 @@ const TABLE_LABELS = {
   departments: 'Bộ phận',
   shift_templates: 'Ca làm việc',
   company_holidays: 'Ngày nghỉ lễ',
+  tax_brackets: 'Bậc thuế TNCN',
   employees: 'Hồ sơ nhân viên',
   app_users: 'Tài khoản người dùng',
   holiday_exceptions: 'Ngoại lệ ngày lễ',
@@ -34,6 +35,7 @@ const TABLE_LABELS = {
   work_schedules: 'Lịch làm tùy chỉnh',
   attendance_logs: 'Nhật ký quẹt thẻ',
   attendance_daily: 'Dữ liệu chấm công',
+  attendance_details: 'Chi tiết chấm công',
   meal_approvals: 'Duyệt tiền ăn',
   x_overtime_configs: 'Cấu hình tăng ca X',
   monthly_workday_configs: 'Công chuẩn tháng',
@@ -45,6 +47,10 @@ const TABLE_LABELS = {
   union_transactions: 'Thu/Chi công đoàn',
   union_events: 'Sự kiện công đoàn',
   union_event_members: 'Tham gia sự kiện',
+  conversations: 'Cuộc hội thoại chat',
+  conversation_members: 'Thành viên hội thoại',
+  messages: 'Tin nhắn nội bộ',
+  message_read_receipts: 'Trạng thái đọc tin nhắn',
   audit_logs: 'Nhật ký hệ thống',
 };
 

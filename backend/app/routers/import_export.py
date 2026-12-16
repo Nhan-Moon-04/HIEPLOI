@@ -643,36 +643,91 @@ async def import_attendance(
         raise HTTPException(status_code=500, detail=f"Internal Server Error during import: {str(e)}")
 
 
+BACKUP_EXCLUDED_TABLES = {
+    "user_sessions",
+    "password_reset_tokens",
+    "otp_codes",
+    "alembic_version",
+}
+
+BACKUP_TABLE_ORDER = [
+    "departments",
+    "shift_templates",
+    "company_holidays",
+    "tax_brackets",
+    "employees",
+    "app_users",
+    "holiday_exceptions",
+    "holiday_target_employees",
+    "work_schedules",
+    "attendance_logs",
+    "attendance_daily",
+    "attendance_details",
+    "meal_approvals",
+    "x_overtime_configs",
+    "monthly_workday_configs",
+    "monthly_salaries",
+    "payroll_payment_statuses",
+    "advance_loans",
+    "advance_payments",
+    "union_members",
+    "union_transactions",
+    "union_events",
+    "union_event_members",
+    "conversations",
+    "conversation_members",
+    "messages",
+    "message_read_receipts",
+    "audit_logs",
+]
+
+# Thứ tự xóa ngược theo khóa ngoại (không xóa app_users để giữ nguyên phiên đăng nhập hiện tại)
+RESTORE_DELETE_ORDER = [
+    "message_read_receipts",
+    "messages",
+    "conversation_members",
+    "conversations",
+    "audit_logs",
+    "union_event_members",
+    "union_events",
+    "union_transactions",
+    "union_members",
+    "advance_payments",
+    "advance_loans",
+    "payroll_payment_statuses",
+    "monthly_salaries",
+    "monthly_workday_configs",
+    "x_overtime_configs",
+    "meal_approvals",
+    "attendance_details",
+    "attendance_daily",
+    "attendance_logs",
+    "work_schedules",
+    "holiday_target_employees",
+    "holiday_exceptions",
+    "employees",
+    "company_holidays",
+    "shift_templates",
+    "departments",
+    "tax_brackets",
+]
+
+
 @router.get("/backup")
 async def backup_database(
     db: AsyncSession = Depends(get_db),
     current_user: AppUser = Depends(require_roles(UserRole.ADMIN)),
 ):
-    """Backup toàn bộ 22 bảng dữ liệu hệ thống thành file JSON chuẩn 100%"""
-    tables = [
-        ("departments",             "SELECT * FROM departments"),
-        ("shift_templates",         "SELECT * FROM shift_templates"),
-        ("company_holidays",        "SELECT * FROM company_holidays"),
-        ("employees",               "SELECT * FROM employees"),
-        ("app_users",               "SELECT id, username, role, full_name, email, is_active, employee_id, password_hash FROM app_users"),
-        ("holiday_exceptions",      "SELECT * FROM holiday_exceptions"),
-        ("holiday_target_employees","SELECT * FROM holiday_target_employees"),
-        ("work_schedules",          "SELECT * FROM work_schedules"),
-        ("attendance_logs",         "SELECT * FROM attendance_logs"),
-        ("attendance_daily",        "SELECT * FROM attendance_daily"),
-        ("meal_approvals",          "SELECT * FROM meal_approvals"),
-        ("x_overtime_configs",      "SELECT * FROM x_overtime_configs"),
-        ("monthly_workday_configs", "SELECT * FROM monthly_workday_configs"),
-        ("monthly_salaries",        "SELECT * FROM monthly_salaries"),
-        ("payroll_payment_statuses","SELECT * FROM payroll_payment_statuses"),
-        ("advance_loans",           "SELECT * FROM advance_loans"),
-        ("advance_payments",        "SELECT * FROM advance_payments"),
-        ("union_members",           "SELECT * FROM union_members"),
-        ("union_transactions",      "SELECT * FROM union_transactions"),
-        ("union_events",            "SELECT * FROM union_events"),
-        ("union_event_members",     "SELECT * FROM union_event_members"),
-        ("audit_logs",              "SELECT * FROM audit_logs"),
-    ]
+    """Backup toàn bộ bảng dữ liệu trong database (tự động quét tất cả bảng trong schema public,
+    trừ bảng phiên/OTP tạm thời)."""
+    existing_tables_res = await db.execute(
+        text("SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename")
+    )
+    all_public_tables = [r[0] for r in existing_tables_res.all() if r[0] not in BACKUP_EXCLUDED_TABLES]
+
+    ordered_tables = [t for t in BACKUP_TABLE_ORDER if t in all_public_tables]
+    extra_tables = [t for t in all_public_tables if t not in ordered_tables]
+    tables_to_backup = ordered_tables + extra_tables
 
     def _serialize(val):
         if isinstance(val, (datetime, date)):
@@ -688,9 +743,9 @@ async def backup_database(
         return val
 
     tables_data = {}
-    for table_name, query in tables:
+    for table_name in tables_to_backup:
         try:
-            result = await db.execute(text(query))
+            result = await db.execute(text(f'SELECT * FROM "{table_name}"'))
             columns = list(result.keys())
             rows = result.fetchall()
             tables_data[table_name] = [
@@ -707,9 +762,10 @@ async def backup_database(
     filename = f"hieploi_backup_{now_str}.json"
 
     meta = {
-        "version": "2.0",
+        "version": "3.0",
         "created_at": datetime.utcnow().isoformat(),
         "created_by": current_user.username,
+        "table_count": len(tables_to_backup),
         "tables": tables_data,
     }
 
@@ -724,13 +780,13 @@ async def backup_database(
 @router.post("/restore")
 async def restore_database(
     file: UploadFile = File(...),
-    mode: str = Form("merge"),
+    mode: str = Form("replace"),
     db: AsyncSession = Depends(get_db),
     current_user: AppUser = Depends(require_roles(UserRole.ADMIN)),
 ):
     """Restore toàn bộ dữ liệu từ file backup JSON.
-    - mode='replace': Xóa dữ liệu cũ các bảng nghiệp vụ và khôi phục 100% theo file backup (atomic).
-      Riêng app_users được cập nhật/thêm mới để giữ nguyên phiên đăng nhập và lịch sử chat.
+    - mode='replace' (mặc định): Xóa sạch dữ liệu cũ tất cả bảng dữ liệu và khôi phục 100% theo file backup (atomic).
+      Riêng app_users được cập nhật/thêm mới để giữ nguyên phiên đăng nhập hiện tại.
     - mode='merge': Chỉ thêm bản ghi chưa tồn tại, bỏ qua bản ghi trùng.
     """
     from sqlalchemy.sql.sqltypes import (
@@ -745,7 +801,7 @@ async def restore_database(
     )
     from app.database import Base
 
-    restore_mode = (mode or "merge").strip().lower()
+    restore_mode = (mode or "replace").strip().lower()
     if restore_mode not in ("replace", "merge"):
         raise HTTPException(400, "Chế độ restore không hợp lệ (chỉ hỗ trợ 'replace' hoặc 'merge').")
 
@@ -760,57 +816,6 @@ async def restore_database(
 
     tables_data = backup["tables"]
     restored = {}
-
-    TABLE_ORDER = [
-        "departments",
-        "shift_templates",
-        "company_holidays",
-        "employees",
-        "app_users",
-        "holiday_exceptions",
-        "holiday_target_employees",
-        "work_schedules",
-        "attendance_logs",
-        "attendance_daily",
-        "meal_approvals",
-        "x_overtime_configs",
-        "monthly_workday_configs",
-        "monthly_salaries",
-        "payroll_payment_statuses",
-        "advance_loans",
-        "advance_payments",
-        "union_members",
-        "union_transactions",
-        "union_events",
-        "union_event_members",
-        "audit_logs",
-    ]
-
-    # Thứ tự xóa ngược theo khóa ngoại (không xóa app_users để tránh lỗi FK với user_sessions / chat)
-    DELETE_ORDER = [
-        "audit_logs",
-        "union_event_members",
-        "union_events",
-        "union_transactions",
-        "union_members",
-        "advance_payments",
-        "advance_loans",
-        "payroll_payment_statuses",
-        "monthly_salaries",
-        "monthly_workday_configs",
-        "x_overtime_configs",
-        "meal_approvals",
-        "attendance_details",
-        "attendance_daily",
-        "attendance_logs",
-        "work_schedules",
-        "holiday_target_employees",
-        "holiday_exceptions",
-        "employees",
-        "company_holidays",
-        "shift_templates",
-        "departments",
-    ]
 
     def _coerce_value(col_type, val):
         if val is None or col_type is None:
@@ -874,6 +879,13 @@ async def restore_database(
         return val
 
     CHUNK_SIZE = 500
+    USER_FK_COLS = {
+        "meal_approvals": ("approved_by", True),          # (col_name, nullable)
+        "conversations": ("created_by", False),
+        "conversation_members": ("user_id", False),
+        "messages": ("sender_id", False),
+        "message_read_receipts": ("user_id", False),
+    }
 
     try:
         existing_tables_res = await db.execute(
@@ -881,29 +893,36 @@ async def restore_database(
         )
         existing_tables = {r[0] for r in existing_tables_res.all()}
 
-        # Bước 1 (Replace mode): Xóa toàn bộ dữ liệu cũ các bảng nghiệp vụ theo thứ tự ngược FK
-        if restore_mode == "replace":
-            for tbl_del in DELETE_ORDER:
-                if tbl_del in existing_tables:
-                    await db.execute(text(f"DELETE FROM {tbl_del}"))
+        # Tự động gộp các bảng chuẩn + mọi bảng bổ sung có trong file backup
+        extra_backup_tables = [
+            t for t in tables_data.keys()
+            if t in existing_tables and t not in BACKUP_TABLE_ORDER and t not in BACKUP_EXCLUDED_TABLES
+        ]
+        table_order = [t for t in BACKUP_TABLE_ORDER if t in existing_tables] + extra_backup_tables
+        delete_order = [t for t in extra_backup_tables if t != "app_users"] + [
+            t for t in RESTORE_DELETE_ORDER if t in existing_tables
+        ]
 
+        # Bước 1 (Replace mode): Xóa toàn bộ dữ liệu cũ các bảng dữ liệu theo thứ tự ngược FK
+        if restore_mode == "replace":
+            for tbl_del in delete_order:
+                await db.execute(text(f'DELETE FROM "{tbl_del}"'))
+
+        user_id_map = {}
         valid_user_ids = None
 
         # Bước 2: Khôi phục từng bảng theo thứ tự FK
-        for table_name in TABLE_ORDER:
-            if table_name not in existing_tables:
-                continue
-
+        for table_name in table_order:
             rows = tables_data.get(table_name)
             if not isinstance(rows, list) or len(rows) == 0:
                 continue
 
-            sample_res = await db.execute(text(f"SELECT * FROM {table_name} LIMIT 0"))
+            sample_res = await db.execute(text(f'SELECT * FROM "{table_name}" LIMIT 0'))
             valid_cols = set(sample_res.keys())
             sa_table = Base.metadata.tables.get(table_name)
             col_types = {c.name: c.type for c in sa_table.columns} if sa_table is not None else {}
 
-            # Xử lý riêng app_users để không phá vỡ user_sessions / chat FKs
+            # Xử lý riêng app_users để không phá vỡ user_sessions của phiên đang đăng nhập
             if table_name == "app_users":
                 existing_users_res = await db.execute(text("SELECT id, username FROM app_users"))
                 existing_by_id = {}
@@ -916,6 +935,7 @@ async def restore_database(
                 for row in rows:
                     if not isinstance(row, dict) or "error" in row:
                         continue
+                    old_uid = row.get("id")
                     row_data = {
                         k: _coerce_value(col_types.get(k), v)
                         for k, v in row.items()
@@ -926,11 +946,14 @@ async def restore_database(
 
                     uname = row_data["username"]
                     if uname in existing_by_username:
+                        actual_uid = existing_by_username[uname]
+                        if old_uid is not None:
+                            user_id_map[old_uid] = actual_uid
                         if restore_mode == "replace":
                             update_data = {k: v for k, v in row_data.items() if k not in ("id", "username")}
                             if update_data:
                                 set_clause = ", ".join([f"{k} = :{k}" for k in update_data.keys()])
-                                update_data["_target_id"] = existing_by_username[uname]
+                                update_data["_target_id"] = actual_uid
                                 async with db.begin_nested():
                                     await db.execute(
                                         text(f"UPDATE app_users SET {set_clause} WHERE id = :_target_id"),
@@ -943,22 +966,25 @@ async def restore_database(
                         row_data.pop("id", None)
 
                     cols = list(row_data.keys())
-                    stmt = f"INSERT INTO app_users ({', '.join(cols)}) VALUES ({', '.join(f':{c}' for c in cols)})"
+                    stmt = f"INSERT INTO app_users ({', '.join(cols)}) VALUES ({', '.join(f':{c}' for c in cols)}) RETURNING id"
                     try:
                         async with db.begin_nested():
-                            await db.execute(text(stmt), row_data)
+                            ins_res = await db.execute(text(stmt), row_data)
+                            new_uid = ins_res.scalar_one()
+                            if old_uid is not None:
+                                user_id_map[old_uid] = new_uid
+                            existing_by_id[new_uid] = uname
+                            existing_by_username[uname] = new_uid
                         count += 1
                     except Exception:
                         pass
 
                 if count > 0:
                     restored[table_name] = count
-                valid_user_ids = {
-                    r[0] for r in (await db.execute(text("SELECT id FROM app_users"))).all()
-                }
+                valid_user_ids = set(existing_by_id.keys())
                 continue
 
-            if table_name == "meal_approvals" and valid_user_ids is None:
+            if table_name in USER_FK_COLS and valid_user_ids is None:
                 valid_user_ids = {
                     r[0] for r in (await db.execute(text("SELECT id FROM app_users"))).all()
                 }
@@ -968,7 +994,7 @@ async def restore_database(
             existing_unique = set()
             if restore_mode == "merge":
                 if "id" in valid_cols:
-                    existing_ids = {r[0] for r in (await db.execute(text(f"SELECT id FROM {table_name}"))).all()}
+                    existing_ids = {r[0] for r in (await db.execute(text(f'SELECT id FROM "{table_name}"'))).all()}
                 if table_name == "departments":
                     existing_unique = {r[0] for r in (await db.execute(text("SELECT code FROM departments"))).all()}
                 elif table_name == "shift_templates":
@@ -992,9 +1018,17 @@ async def restore_database(
                 if not row_data:
                     continue
 
-                if table_name == "meal_approvals" and "approved_by" in row_data:
-                    if row_data["approved_by"] not in valid_user_ids:
-                        row_data.pop("approved_by", None)
+                # Remap user_id nếu bảng tham chiếu app_users.id
+                if table_name in USER_FK_COLS:
+                    fk_col, is_nullable = USER_FK_COLS[table_name]
+                    if fk_col in row_data:
+                        mapped_uid = user_id_map.get(row_data[fk_col], row_data[fk_col])
+                        if mapped_uid in valid_user_ids:
+                            row_data[fk_col] = mapped_uid
+                        elif is_nullable:
+                            row_data.pop(fk_col, None)
+                        else:
+                            row_data[fk_col] = current_user.id
 
                 if restore_mode == "merge":
                     if "id" in row_data and row_data["id"] in existing_ids:
@@ -1015,7 +1049,7 @@ async def restore_database(
             for col_key, batch_rows in grouped_rows.items():
                 col_names = ", ".join(col_key)
                 placeholders = ", ".join([f":{c}" for c in col_key])
-                stmt = text(f"INSERT INTO {table_name} ({col_names}) VALUES ({placeholders})")
+                stmt = text(f'INSERT INTO "{table_name}" ({col_names}) VALUES ({placeholders})')
 
                 for i in range(0, len(batch_rows), CHUNK_SIZE):
                     chunk = batch_rows[i : i + CHUNK_SIZE]
@@ -1028,7 +1062,6 @@ async def restore_database(
                                 await db.execute(stmt, chunk)
                             count += len(chunk)
                         except Exception:
-                            # Fallback từng dòng với savepoint khi có bản ghi trùng unique trong chunk (merge mode)
                             for single_row in chunk:
                                 try:
                                     async with db.begin_nested():
@@ -1041,16 +1074,14 @@ async def restore_database(
                 restored[table_name] = count
 
         # Bước 3: Reset PostgreSQL serial sequences (dùng savepoint để không làm lỗi transaction)
-        for table_name in TABLE_ORDER:
-            if table_name not in existing_tables:
-                continue
+        for table_name in table_order:
             try:
                 async with db.begin_nested():
                     await db.execute(text(f"""
                         SELECT setval(
                             pg_get_serial_sequence('{table_name}', 'id'),
-                            COALESCE((SELECT MAX(id) FROM {table_name}), 1),
-                            (SELECT MAX(id) FROM {table_name}) IS NOT NULL
+                            COALESCE((SELECT MAX(id) FROM "{table_name}"), 1),
+                            (SELECT MAX(id) FROM "{table_name}") IS NOT NULL
                         );
                     """))
             except Exception:
