@@ -279,7 +279,23 @@ def _fallback_mode(today_events, is_sunday=False):
     return NU_MORNING_MODE
 
 
+DUPLICATE_SCAN_WINDOW_SECONDS = 180  # Quẹt trùng trong vòng 3 phút chỉ tính 1 lần quẹt
+
+
+def _collapse_duplicate_punch(check_in, check_out):
+    if check_in and check_out:
+        diff_sec = (check_out - check_in).total_seconds()
+        if 0 <= diff_sec <= DUPLICATE_SCAN_WINDOW_SECONDS:
+            return check_in, None
+    return check_in, check_out
+
+
 def _pick_check_times(mode, today_events, next_day_events, is_sunday=False):
+    check_in, check_out = _pick_check_times_raw(mode, today_events, next_day_events, is_sunday=is_sunday)
+    return _collapse_duplicate_punch(check_in, check_out)
+
+
+def _pick_check_times_raw(mode, today_events, next_day_events, is_sunday=False):
     if mode == TD_MODE_X:
         # 07:00 - 16:00 (Ca X / TX2 trong TD / TXTD)
         if not today_events:

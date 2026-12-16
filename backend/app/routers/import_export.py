@@ -25,6 +25,7 @@ from app.services.nu_shift import is_nu_dynamic_shift_code, build_nu_shift_day_r
 router = APIRouter(prefix="/import-export", tags=["Import/Export"])
 
 NIGHT_SHIFT_CUTOFF = time(6, 0)  # Gio truoc 6h sang tinh la ca dem hom truoc
+DUPLICATE_SCAN_WINDOW_SECONDS = 180  # Quẹt trùng trong vòng 3 phút chỉ tính 1 lần quẹt
 
 DATETIME_FORMATS = (
     "%Y-%m-%d %H:%M:%S",
@@ -583,7 +584,11 @@ async def import_attendance(
 
             for w_date, d_scans in daily_scans.items():
                 d_scans.sort()
-                daily_data[w_date] = (d_scans[0], d_scans[-1] if len(d_scans) > 1 else None)
+                first_in = d_scans[0]
+                last_out = d_scans[-1] if len(d_scans) > 1 else None
+                if last_out is not None and (last_out - first_in).total_seconds() <= DUPLICATE_SCAN_WINDOW_SECONDS:
+                    last_out = None
+                daily_data[w_date] = (first_in, last_out)
 
             for work_date, (first_in, last_out) in daily_data.items():
                 total_hours = 0.0

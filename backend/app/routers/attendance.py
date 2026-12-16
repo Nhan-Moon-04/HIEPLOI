@@ -9,7 +9,7 @@ from io import BytesIO
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, or_, delete
+from sqlalchemy import select, and_, or_, delete, func
 from app.database import get_db
 from app.models.attendance import AttendanceDaily, AttendanceDetail, AttendanceLog
 from app.models.employee import Employee
@@ -197,8 +197,21 @@ def calc_hours_between(check_in_dt, check_out_dt, break_minutes=60):
     return round(max(diff, 0), 2)
 
 
+DUPLICATE_SCAN_WINDOW_SECONDS = 180  # Quẹt trùng trong vòng 3 phút chỉ tính 1 lần quẹt
+
+
+def _normalize_punch_pair(check_in_dt, check_out_dt):
+    """Nếu giờ vào và giờ ra cách nhau <= 3 phút (đứng trước máy quẹt lặp), chỉ tính 1 lần quẹt."""
+    if check_in_dt and check_out_dt:
+        diff_sec = (check_out_dt - check_in_dt).total_seconds()
+        if 0 <= diff_sec <= DUPLICATE_SCAN_WINDOW_SECONDS:
+            return check_in_dt, None
+    return check_in_dt, check_out_dt
+
+
 def evaluate_attendance(shift, check_in_dt, check_out_dt, work_date, is_sunday, is_holiday, night_allowance_rate=0.0, is_night_override=None):
     """Danh gia cham cong 1 ngay dua tren ma ca"""
+    check_in_dt, check_out_dt = _normalize_punch_pair(check_in_dt, check_out_dt)
     result = {
         "actual_hours": 0.0,
         "deviation": 0.0,
@@ -763,8 +776,10 @@ async def get_attendance(
 
             # Get attendance record
             att = att_map.get((emp.id, dt))
-            check_in_dt = att.first_check_in if att else None
-            check_out_dt = att.last_check_out if att else None
+            check_in_dt, check_out_dt = _normalize_punch_pair(
+                att.first_check_in if att else None,
+                att.last_check_out if att else None,
+            )
             
             # Special case for NU results
             nu_res = nu_results.get((emp.id, dt))
@@ -827,8 +842,7 @@ async def get_attendance(
                     total_paid_leave += 1.0
 
             if nu_res:
-                check_in_dt = nu_res.check_in
-                check_out_dt = nu_res.check_out
+                check_in_dt, check_out_dt = _normalize_punch_pair(nu_res.check_in, nu_res.check_out)
                 shift_name = nu_res.shift_name
                 # Use standard evaluate for some parts but override others
                 ev = evaluate_attendance(shift, check_in_dt, check_out_dt, dt, is_sunday, is_holiday, night_allowance_rate=night_allowance_rate, is_night_override=(nu_res.mode == "night"))
@@ -2138,7 +2152,7 @@ async def get_forgot_scans(
     for ws in schedule_result.scalars().all():
         override_map[(ws.employee_id, ws.work_date)] = ws.shift_id
 
-    # 4. Load attendance records with missing scans
+    # 4. Load attendance records with missing scans (hoặc quẹt lặp trong vòng 3 phút)
     att_q = select(AttendanceDaily).where(
         and_(
             AttendanceDaily.work_date >= month_start,
@@ -2146,28 +2160,37 @@ async def get_forgot_scans(
             AttendanceDaily.employee_id.in_(emp_id_list),
             or_(
                 AttendanceDaily.first_check_in.is_(None),
-                AttendanceDaily.last_check_out.is_(None)
+                AttendanceDaily.last_check_out.is_(None),
+                and_(
+                    AttendanceDaily.first_check_in.is_not(None),
+                    AttendanceDaily.last_check_out.is_not(None),
+                    func.extract("epoch", AttendanceDaily.last_check_out - AttendanceDaily.first_check_in).between(
+                        0, DUPLICATE_SCAN_WINDOW_SECONDS
+                    ),
+                ),
             )
         )
     )
     att_result = await db.execute(att_q)
     forgot_records_raw = att_result.scalars().all()
 
-    # Filter out records where both are null or both are present (forgot scan is exactly 1 missing)
+    # Filter out records where both are null or both are valid punches (> 3 phút)
     forgot_records = []
     for a in forgot_records_raw:
-        if a.first_check_in is None and a.last_check_out is None:
+        norm_ci, norm_co = _normalize_punch_pair(a.first_check_in, a.last_check_out)
+        if norm_ci is None and norm_co is None:
             continue
-        if a.first_check_in is not None and a.last_check_out is not None:
+        if norm_ci is not None and norm_co is not None:
             continue
-        forgot_records.append(a)
+        forgot_records.append((a, norm_ci, norm_co))
 
     # 5. Department order
     from app.models.department import Department
     dept_order_q = await db.execute(select(Department.name, Department.sort_order))
     dept_order_map = {row[0]: row[1] for row in dept_order_q.all() if row[0]}
 
-    def get_sort_key(item):
+    def get_sort_key(entry):
+        item = entry[0]
         emp = emp_map.get(item.employee_id)
         d_name = emp.department if emp else ""
         d_order = dept_order_map.get(d_name, 9999) if d_name else 9999
@@ -2183,7 +2206,7 @@ async def get_forgot_scans(
 
     # 6. Format response list
     results = []
-    for a in forgot_records:
+    for a, norm_ci, norm_co in forgot_records:
         emp = emp_map.get(a.employee_id)
         if not emp:
             continue
@@ -2198,8 +2221,8 @@ async def get_forgot_scans(
         dow = DOW_VN[a.work_date.weekday()]
         shift_start_end = f"{str(shift.start_time)[:5]} - {str(shift.end_time)[:5]}" if shift and shift.start_time and shift.end_time else "Chưa xếp ca"
 
-        ci_str = a.first_check_in.strftime("%H:%M") if a.first_check_in else None
-        co_str = a.last_check_out.strftime("%H:%M") if a.last_check_out else None
+        ci_str = norm_ci.strftime("%H:%M") if norm_ci else None
+        co_str = norm_co.strftime("%H:%M") if norm_co else None
 
         notes = "Quên check in" if not ci_str else "Quên check out"
 

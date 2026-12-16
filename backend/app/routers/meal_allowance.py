@@ -196,8 +196,12 @@ async def get_meal_allowance(
         
         if active_holiday:
             if active_holiday.duration == "half":
-                # Only eligible for meal if they worked (both punches present)
-                has_punches = bool(att.first_check_in and att.last_check_out)
+                # Only eligible for meal if they worked (both punches present, > 3 phút)
+                has_punches = bool(
+                    att.first_check_in
+                    and att.last_check_out
+                    and (att.last_check_out - att.first_check_in).total_seconds() > 180
+                )
                 if not has_punches:
                     continue
             else:
@@ -431,6 +435,8 @@ async def get_meal_allowance(
                     att = att_map.get((emp.id, work_date))
                     ci = att.first_check_in if att else None
                     co = att.last_check_out if att else None
+                    if ci and co and 0 <= (co - ci).total_seconds() <= 180:
+                        co = None
                     has_morning = bool(ci and ci.hour < 9)
 
                     # Tính OT làm tròn cho tài xế
