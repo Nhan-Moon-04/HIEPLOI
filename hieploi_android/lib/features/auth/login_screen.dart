@@ -1,9 +1,15 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../core/config/server_config.dart';
 import '../../core/network/api_client.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/appearance_provider.dart';
+import '../../core/widgets/app_header_backdrop.dart';
+import '../../core/widgets/ui_kit.dart';
+import '../menu/security_screens.dart';
 import 'auth_provider.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -18,150 +24,173 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _userCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
   bool _obscure = true;
+  String? _errorTitle;
   String? _errorMsg;
   int? _attemptsLeft;
+  int _lockoutSecs = 0;
+  Timer? _lockTimer;
 
   @override
   void dispose() {
+    _lockTimer?.cancel();
     _userCtrl.dispose();
     _passCtrl.dispose();
     super.dispose();
   }
 
+  void _startLockCountdown(int seconds) {
+    _lockTimer?.cancel();
+    setState(() => _lockoutSecs = seconds);
+    _lockTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      if (_lockoutSecs <= 1) {
+        t.cancel();
+        setState(() {
+          _lockoutSecs = 0;
+          _errorTitle = null;
+          _errorMsg = null;
+        });
+      } else {
+        setState(() => _lockoutSecs -= 1);
+      }
+    });
+  }
+
+  String _fmtCountdown(int s) {
+    final m = (s ~/ 60).toString().padLeft(2, '0');
+    final sec = (s % 60).toString().padLeft(2, '0');
+    return '$m:$sec';
+  }
+
   Future<void> _submit() async {
+    if (_lockoutSecs > 0) return;
     if (!_formKey.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
     setState(() {
+      _errorTitle = null;
       _errorMsg = null;
       _attemptsLeft = null;
     });
 
-    final res = await ref.read(authProvider.notifier).login(_userCtrl.text, _passCtrl.text);
+    final res = await ref.read(authProvider.notifier).login(_userCtrl.text.trim(), _passCtrl.text);
     if (!mounted) return;
 
-    if (res.success) return;
-
     if (res.otpRequired && res.otpSessionId != null) {
-      await _showOtpSheet(res.otpSessionId!, res.emailHint ?? '');
+      _openOtpSheet(res.otpSessionId!, res.emailHint ?? '', res.resendCooldownSecs);
       return;
     }
 
-    setState(() {
-      _errorMsg = res.error ?? 'Đăng nhập thất bại';
-      _attemptsLeft = res.attemptsRemaining;
-    });
+    if (!res.success) {
+      HapticFeedback.mediumImpact();
+      if (res.lockoutSeconds != null && res.lockoutSeconds! > 0) {
+        _startLockCountdown(res.lockoutSeconds!);
+        setState(() {
+          _errorTitle = 'Tài khoản tạm khóa bảo mật';
+          _errorMsg = res.error ?? 'Nhập sai quá nhiều lần. Vui lòng thử lại sau khi hết thời gian chờ.';
+        });
+      } else {
+        setState(() {
+          _errorTitle = 'Không đăng nhập được';
+          _errorMsg = res.error ?? 'Tên đăng nhập hoặc mật khẩu không chính xác.';
+          _attemptsLeft = res.attemptsRemaining;
+        });
+      }
+    }
   }
 
-  Future<void> _showOtpSheet(String otpSessionId, String emailHint) async {
+  Future<void> _openOtpSheet(String otpSessionId, String emailHint, int cooldownInit) async {
     final otpCtrl = TextEditingController();
-    String? otpErr;
+    int cooldown = cooldownInit;
+    String? err;
     bool busy = false;
+    Timer? timer;
 
-    await showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      isDismissible: false,
+    await showXSheet<void>(
+      context,
+      title: 'Xác thực thiết bị mới (2FA)',
+      subtitle: emailHint.isNotEmpty
+          ? 'Mã OTP 6 chữ số đã gửi tới $emailHint'
+          : 'Nhập mã OTP 6 chữ số được gửi về email tài khoản',
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) {
-          final c = ctx.c;
+        builder: (ctx, setModal) {
+          timer ??= Timer.periodic(const Duration(seconds: 1), (t) {
+            if (cooldown <= 0) {
+              t.cancel();
+            } else {
+              try {
+                setModal(() => cooldown -= 1);
+              } catch (_) {
+                t.cancel();
+              }
+            }
+          });
+
           return Padding(
-            padding: EdgeInsets.fromLTRB(20, 8, 20, MediaQuery.viewInsetsOf(ctx).bottom + 24),
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 22),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 42,
-                      height: 42,
-                      decoration: BoxDecoration(
-                        color: c.primarySoft,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Icon(LucideIcons.shieldCheck, color: c.primary, size: 22),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Xác thực thiết bị mới', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: c.text)),
-                          Text(
-                            emailHint.isNotEmpty ? 'Mã OTP 6 số đã gửi về $emailHint' : 'Nhập mã OTP 6 số từ email',
-                            style: TextStyle(fontSize: 12.5, color: c.muted),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 18),
+                if (err != null) ...[
+                  XBanner(tone: Tone.danger, title: 'Mã OTP chưa hợp lệ', message: err!),
+                  const SizedBox(height: 12),
+                ],
                 TextField(
                   controller: otpCtrl,
+                  autofocus: true,
                   keyboardType: TextInputType.number,
                   maxLength: 6,
                   textAlign: TextAlign.center,
-                  style: AppTheme.num(size: 24, weight: FontWeight.w800, color: c.text),
+                  style: AppTheme.num(size: 24, weight: FontWeight.w800, letterSpacing: 10),
                   decoration: const InputDecoration(
                     hintText: '• • • • • •',
                     counterText: '',
-                    labelText: 'Mã xác thực OTP (6 chữ số)',
                   ),
                 ),
-                if (otpErr != null) ...[
-                  const SizedBox(height: 8),
-                  Text(otpErr!, style: TextStyle(color: c.danger, fontSize: 12.5, fontWeight: FontWeight.w600)),
-                ],
                 const SizedBox(height: 16),
                 FilledButton(
                   onPressed: busy
                       ? null
                       : () async {
-                          if (otpCtrl.text.trim().length != 6) {
-                            setSheetState(() => otpErr = 'Vui lòng nhập đủ 6 chữ số OTP.');
+                          if (otpCtrl.text.trim().length < 6) {
+                            setModal(() => err = 'Vui lòng nhập đủ 6 chữ số OTP');
                             return;
                           }
-                          setSheetState(() {
+                          setModal(() {
                             busy = true;
-                            otpErr = null;
+                            err = null;
                           });
                           final r = await ref.read(authProvider.notifier).verifyOtp(otpSessionId, otpCtrl.text);
-                          if (!ctx.mounted) return;
                           if (r.success) {
-                            Navigator.of(ctx).pop();
+                            timer?.cancel();
+                            if (ctx.mounted) Navigator.pop(ctx);
                           } else {
-                            setSheetState(() {
+                            setModal(() {
                               busy = false;
-                              otpErr = r.error ?? 'Mã OTP không đúng';
+                              err = r.error ?? 'Mã OTP không đúng hoặc đã hết hạn';
                             });
                           }
                         },
                   child: busy
-                      ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white))
                       : const Text('Xác nhận đăng nhập'),
                 ),
                 const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    TextButton(
-                      onPressed: busy ? null : () => Navigator.of(ctx).pop(),
-                      child: const Text('Huỷ'),
-                    ),
-                    TextButton(
-                      onPressed: busy
-                          ? null
-                          : () async {
-                              final err = await ref.read(authProvider.notifier).resendOtp(otpSessionId);
-                              if (!ctx.mounted) return;
-                              ScaffoldMessenger.of(ctx).showSnackBar(
-                                SnackBar(content: Text(err ?? 'Đã gửi lại mã OTP về email của bạn.')),
-                              );
-                            },
-                      child: const Text('Gửi lại OTP'),
-                    ),
-                  ],
+                TextButton(
+                  onPressed: cooldown > 0 || busy
+                      ? null
+                      : () async {
+                          final e = await ref.read(authProvider.notifier).resendOtp(otpSessionId);
+                          if (e == null) {
+                            setModal(() => cooldown = 120);
+                          } else {
+                            setModal(() => err = e);
+                          }
+                        },
+                  child: Text(cooldown > 0 ? 'Gửi lại mã sau ${cooldown}s' : 'Gửi lại mã OTP'),
                 ),
               ],
             ),
@@ -169,322 +198,366 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         },
       ),
     );
+    timer?.cancel();
     otpCtrl.dispose();
   }
 
-  Future<void> _openServerDialog() async {
-    final current = ref.read(serverUrlProvider);
-    final ctrl = TextEditingController(text: current);
-    bool testing = false;
-    String? testMsg;
-    bool? testOk;
+  Future<void> _openForgotSheet() async {
+    final userCtrl = TextEditingController(text: _userCtrl.text.trim());
+    bool busy = false;
+    String? msg;
+    bool ok = false;
 
-    await showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
+    await showXSheet<void>(
+      context,
+      title: 'Quên mật khẩu',
+      subtitle: 'Nhập tên đăng nhập để nhận liên kết đặt lại mật khẩu qua Gmail',
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) {
-          final c = ctx.c;
-          return Padding(
-            padding: EdgeInsets.fromLTRB(20, 8, 20, MediaQuery.viewInsetsOf(ctx).bottom + 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text('Cấu hình địa chỉ máy chủ', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: c.text)),
-                const SizedBox(height: 4),
-                Text(
-                  'Nhập IP LAN (VD: http://192.168.1.100:8000) hoặc tên miền VPS HTTPS của công ty.',
-                  style: TextStyle(fontSize: 12.5, color: c.muted),
+        builder: (ctx, setModal) => Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (msg != null) ...[
+                XBanner(
+                  tone: ok ? Tone.success : Tone.danger,
+                  title: ok ? 'Đã gửi yêu cầu' : 'Không gửi được yêu cầu',
+                  message: msg!,
                 ),
-                const SizedBox(height: 14),
-                TextField(
-                  controller: ctrl,
-                  keyboardType: TextInputType.url,
-                  decoration: const InputDecoration(
-                    labelText: 'Server URL',
-                    hintText: 'http://192.168.1.100:8000',
-                    prefixIcon: Icon(LucideIcons.server, size: 18),
-                  ),
-                ),
-                if (testMsg != null) ...[
-                  const SizedBox(height: 10),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: testOk == true ? c.successSoft : c.dangerSoft,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      testMsg!,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: testOk == true ? c.success : c.danger,
-                      ),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: testing
-                            ? null
-                            : () async {
-                                setS(() {
-                                  testing = true;
-                                  testMsg = null;
-                                });
-                                try {
-                                  final ok = await ref.read(apiClientProvider).testHealth(ctrl.text);
-                                  setS(() {
-                                    testing = false;
-                                    testOk = ok;
-                                    testMsg = ok ? 'Kết nối thành công tới Hiệp Lợi HR!' : 'Máy chủ phản hồi không hợp lệ.';
-                                  });
-                                } catch (e) {
-                                  setS(() {
-                                    testing = false;
-                                    testOk = false;
-                                    testMsg = 'Không thể kết nối: kiểm tra IP / Wi-Fi / cổng 8000.';
-                                  });
-                                }
-                              },
-                        icon: testing
-                            ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                            : const Icon(LucideIcons.wifi, size: 16),
-                        label: const Text('Kiểm tra'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: FilledButton(
-                        onPressed: () async {
-                          await ref.read(serverUrlProvider.notifier).setServerUrl(ctrl.text);
-                          if (ctx.mounted) Navigator.of(ctx).pop();
-                        },
-                        child: const Text('Lưu địa chỉ'),
-                      ),
-                    ),
-                  ],
-                ),
+                const SizedBox(height: 12),
               ],
-            ),
-          );
-        },
+              TextField(
+                controller: userCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Tên đăng nhập',
+                  hintText: 'Nhập tài khoản nội bộ...',
+                  prefixIcon: Icon(LucideIcons.user, size: 18),
+                ),
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: busy
+                    ? null
+                    : () async {
+                        if (userCtrl.text.trim().isEmpty) {
+                          setModal(() {
+                            ok = false;
+                            msg = 'Vui lòng nhập tên đăng nhập';
+                          });
+                          return;
+                        }
+                        setModal(() {
+                          busy = true;
+                          msg = null;
+                        });
+                        try {
+                          final res = await ref.read(apiClientProvider).post(
+                            '/auth/forgot-password',
+                            data: {'username': userCtrl.text.trim()},
+                          );
+                          final detail = (res is Map ? res['detail']?.toString() : null) ??
+                              'Nếu tài khoản có liên kết Gmail, hệ thống đã gửi hướng dẫn đặt lại mật khẩu.';
+                          setModal(() {
+                            busy = false;
+                            ok = true;
+                            msg = detail;
+                          });
+                        } catch (e) {
+                          setModal(() {
+                            busy = false;
+                            ok = false;
+                            msg = e.toString();
+                          });
+                        }
+                      },
+                child: busy
+                    ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white))
+                    : const Text('Gửi liên kết đặt lại'),
+              ),
+            ],
+          ),
+        ),
       ),
     );
-    ctrl.dispose();
+    userCtrl.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.c;
+    final dark = context.isDark;
     final auth = ref.watch(authProvider);
     final serverUrl = ref.watch(serverUrlProvider);
+    final host = Uri.tryParse(serverUrl)?.host ?? serverUrl;
+    final topPad = MediaQuery.paddingOf(context).top;
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
 
-    return Scaffold(
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // Server Pill Header
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(20),
-                      onTap: _openServerDialog,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light.copyWith(statusBarColor: Colors.transparent),
+      child: Scaffold(
+        backgroundColor: c.canvas,
+        body: SingleChildScrollView(
+          physics: const ClampingScrollPhysics(),
+          padding: EdgeInsets.only(bottom: bottomPad + 24),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              // Curved brand hero header backdrop (exact XNK Android layout)
+              AppHeaderBackdrop(
+                height: topPad + 238,
+                borderRadius: const BorderRadius.vertical(bottom: Radius.circular(32)),
+              ),
+
+              Padding(
+                padding: EdgeInsets.fromLTRB(20, topPad + 18, 20, 0),
+                child: XConstrainedBody(
+                  maxWidth: 460,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Brand Identity Row + Theme & Server Controls
+                      Row(children: [
+                        const BrandBadge(size: 46, translucent: true),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text(
+                              'Hiệp Lợi HR',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.tt.titleLarge?.copyWith(color: Colors.white, letterSpacing: -0.2),
+                            ),
+                            Text(
+                              'Quản trị Nhân sự · Chấm công · Lương',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.tt.bodySmall?.copyWith(color: Colors.white.withValues(alpha: 0.82)),
+                            ),
+                          ]),
+                        ),
+                        PressScale(
+                          onTap: () => ref.read(appearanceProvider.notifier).toggleThemeQuick(Theme.of(context).brightness),
+                          child: Container(
+                            width: 38,
+                            height: 38,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.18),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              dark ? LucideIcons.sun : LucideIcons.moon,
+                              size: 17,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        PressScale(
+                          onTap: () => showServerSettingsDialog(context, ref),
+                          child: Container(
+                            width: 38,
+                            height: 38,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.18),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(LucideIcons.server, size: 17, color: Colors.white),
+                          ),
+                        ),
+                      ]),
+                      const SizedBox(height: 22),
+                      Text(
+                        'Chào mừng trở lại',
+                        style: context.tt.headlineSmall?.copyWith(color: Colors.white, fontSize: 25),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        'Theo dõi chấm công, tăng ca, tiền ăn & bảng lương đồng bộ thời gian thực.',
+                        style: context.tt.bodyMedium?.copyWith(color: Colors.white.withValues(alpha: 0.84)),
+                      ),
+                      const SizedBox(height: 22),
+
+                      // Floating Elevated Login Card (exact XNK r=26 soft shadow)
+                      Container(
+                        padding: const EdgeInsets.fromLTRB(20, 24, 20, 22),
                         decoration: BoxDecoration(
                           color: c.surface,
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(color: c.border),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(LucideIcons.server, size: 13.5, color: c.primary),
-                            const SizedBox(width: 6),
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 200),
-                              child: Text(
-                                serverUrl,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: c.textSub),
-                              ),
+                          borderRadius: BorderRadius.circular(26),
+                          border: Border.all(color: c.border.withValues(alpha: 0.7), width: 0.8),
+                          boxShadow: [
+                            BoxShadow(
+                              color: c.primaryDark.withValues(alpha: dark ? 0.28 : 0.12),
+                              blurRadius: 24,
+                              offset: const Offset(0, 10),
                             ),
-                            const SizedBox(width: 4),
-                            Icon(LucideIcons.settings2, size: 13, color: c.muted),
                           ],
                         ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 22),
+                        child: AutofillGroup(
+                          child: Form(
+                            key: _formKey,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Text('Đăng nhập hệ thống', style: context.tt.titleLarge),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Sử dụng tài khoản nội bộ Công ty TNHH Hiệp Lợi.',
+                                  style: context.tt.bodySmall?.copyWith(color: c.muted),
+                                ),
+                                const SizedBox(height: 18),
 
-                  // Maritime Brand Hero Banner
-                  Container(
-                    padding: const EdgeInsets.all(22),
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: c.heroGradient,
-                      ),
-                      borderRadius: BorderRadius.circular(20),
-                      boxShadow: [BoxShadow(color: c.primary.withValues(alpha: 0.24), blurRadius: 18, offset: const Offset(0, 8))],
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              width: 42,
-                              height: 42,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.16),
-                                borderRadius: BorderRadius.circular(11),
-                                border: Border.all(color: Colors.white.withValues(alpha: 0.26)),
-                              ),
-                              child: const Text('HL', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w900)),
-                            ),
-                            const SizedBox(width: 12),
-                            const Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Hiệp Lợi HR',
-                                    style: TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w800, letterSpacing: -0.3),
+                                if (_errorMsg != null) ...[
+                                  XBanner(
+                                    tone: _lockoutSecs > 0 ? Tone.warn : Tone.danger,
+                                    title: _errorTitle ?? 'Không đăng nhập được',
+                                    message: _lockoutSecs > 0
+                                        ? '$_errorMsg\nMở khóa sau: ${_fmtCountdown(_lockoutSecs)}'
+                                        : _attemptsLeft != null
+                                            ? '$_errorMsg\nCòn $_attemptsLeft lần thử trước khi tạm khóa.'
+                                            : _errorMsg!,
                                   ),
-                                  Text(
-                                    'CÔNG TY TNHH HIỆP LỢI',
-                                    style: TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: 0.6),
-                                  ),
+                                  const SizedBox(height: 16),
                                 ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        const Text(
-                          'Theo dõi chấm công, tăng ca, tiền ăn, phép năm, bảng lương và tin nhắn nội bộ mọi lúc mọi nơi.',
-                          style: TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.45),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 20),
 
-                  // Login Form Card
-                  Container(
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                      color: c.surface,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: c.border),
-                      boxShadow: [BoxShadow(color: c.cardShadow, blurRadius: 14, offset: const Offset(0, 4))],
-                    ),
-                    child: Form(
-                      key: _formKey,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text('Đăng nhập tài khoản', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: c.text)),
-                          const SizedBox(height: 4),
-                          Text('Dùng tài khoản Web Hiệp Lợi HR của bạn', style: TextStyle(fontSize: 12.5, color: c.muted)),
-                          const SizedBox(height: 16),
-
-                          if (_errorMsg != null) ...[
-                            Container(
-                              padding: const EdgeInsets.all(11),
-                              margin: const EdgeInsets.only(bottom: 14),
-                              decoration: BoxDecoration(
-                                color: c.dangerSoft,
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: c.danger.withValues(alpha: 0.3)),
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(LucideIcons.circleAlert, size: 17, color: c.danger),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      _attemptsLeft != null ? '$_errorMsg (còn $_attemptsLeft lần thử)' : _errorMsg!,
-                                      style: TextStyle(color: c.danger, fontSize: 12.5, fontWeight: FontWeight.w600),
+                                TextFormField(
+                                  controller: _userCtrl,
+                                  textInputAction: TextInputAction.next,
+                                  autofillHints: const [AutofillHints.username],
+                                  decoration: const InputDecoration(
+                                    labelText: 'Tên đăng nhập',
+                                    hintText: 'Nhập tên đăng nhập...',
+                                    prefixIcon: Icon(LucideIcons.user, size: 18),
+                                  ),
+                                  validator: (v) =>
+                                      (v == null || v.trim().isEmpty) ? 'Vui lòng nhập tên đăng nhập' : null,
+                                ),
+                                const SizedBox(height: 14),
+                                TextFormField(
+                                  controller: _passCtrl,
+                                  obscureText: _obscure,
+                                  textInputAction: TextInputAction.done,
+                                  autofillHints: const [AutofillHints.password],
+                                  onFieldSubmitted: (_) => _submit(),
+                                  decoration: InputDecoration(
+                                    labelText: 'Mật khẩu',
+                                    hintText: 'Nhập mật khẩu...',
+                                    prefixIcon: const Icon(LucideIcons.lock, size: 18),
+                                    suffixIcon: IconButton(
+                                      tooltip: _obscure ? 'Hiện mật khẩu' : 'Ẩn mật khẩu',
+                                      icon: Icon(_obscure ? LucideIcons.eye : LucideIcons.eyeOff, size: 18),
+                                      onPressed: () => setState(() => _obscure = !_obscure),
                                     ),
                                   ),
-                                ],
-                              ),
-                            ),
-                          ],
+                                  validator: (v) => (v == null || v.isEmpty) ? 'Vui lòng nhập mật khẩu' : null,
+                                ),
+                                const SizedBox(height: 6),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: TextButton(
+                                    onPressed: _openForgotSheet,
+                                    child: const Text('Quên mật khẩu?'),
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
 
-                          TextFormField(
-                            controller: _userCtrl,
-                            textInputAction: TextInputAction.next,
-                            autocorrect: false,
-                            decoration: const InputDecoration(
-                              labelText: 'Tên đăng nhập',
-                              prefixIcon: Icon(LucideIcons.user, size: 18),
+                                // Primary Gradient CTA Button
+                                PressScale(
+                                  onTap: (auth.loading || _lockoutSecs > 0) ? null : _submit,
+                                  child: Container(
+                                    height: 52,
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        begin: Alignment.topLeft,
+                                        end: Alignment.bottomRight,
+                                        colors: _lockoutSecs > 0
+                                            ? [c.muted, c.muted]
+                                            : c.primaryGradient,
+                                      ),
+                                      borderRadius: BorderRadius.circular(16),
+                                      boxShadow: _lockoutSecs > 0
+                                          ? null
+                                          : [
+                                              BoxShadow(
+                                                color: c.primary.withValues(alpha: 0.34),
+                                                blurRadius: 16,
+                                                offset: const Offset(0, 6),
+                                              ),
+                                            ],
+                                    ),
+                                    child: auth.loading
+                                        ? SizedBox(
+                                            width: 22,
+                                            height: 22,
+                                            child: CircularProgressIndicator(strokeWidth: 2.4, color: c.onPrimary),
+                                          )
+                                        : Row(mainAxisSize: MainAxisSize.min, children: [
+                                            Icon(
+                                              _lockoutSecs > 0 ? LucideIcons.lock : LucideIcons.logIn,
+                                              size: 18,
+                                              color: c.onPrimary,
+                                            ),
+                                            const SizedBox(width: 9),
+                                            Text(
+                                              _lockoutSecs > 0
+                                                  ? 'Tạm khóa (${_fmtCountdown(_lockoutSecs)})'
+                                                  : 'Đăng nhập',
+                                              style: TextStyle(
+                                                fontSize: 15.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: c.onPrimary,
+                                              ),
+                                            ),
+                                          ]),
+                                  ),
+                                ),
+                              ],
                             ),
-                            validator: (v) => (v == null || v.trim().isEmpty) ? 'Nhập tên đăng nhập' : null,
                           ),
-                          const SizedBox(height: 14),
-                          TextFormField(
-                            controller: _passCtrl,
-                            obscureText: _obscure,
-                            textInputAction: TextInputAction.done,
-                            onFieldSubmitted: (_) => _submit(),
-                            decoration: InputDecoration(
-                              labelText: 'Mật khẩu',
-                              prefixIcon: const Icon(LucideIcons.lock, size: 18),
-                              suffixIcon: IconButton(
-                                onPressed: () => setState(() => _obscure = !_obscure),
-                                icon: Icon(_obscure ? LucideIcons.eye : LucideIcons.eyeOff, size: 18),
+                        ),
+                      ),
+
+                      const SizedBox(height: 18),
+                      // Subtle Server Connection Footer Pill
+                      Center(
+                        child: PressScale(
+                          onTap: () => showServerSettingsDialog(context, ref),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                            decoration: BoxDecoration(
+                              color: c.surface,
+                              borderRadius: BorderRadius.circular(Sp.rPill),
+                              border: Border.all(color: c.border, width: 0.8),
+                            ),
+                            child: Row(mainAxisSize: MainAxisSize.min, children: [
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(color: c.success, shape: BoxShape.circle),
                               ),
-                            ),
-                            validator: (v) => (v == null || v.isEmpty) ? 'Nhập mật khẩu' : null,
-                          ),
-                          const SizedBox(height: 20),
-                          FilledButton(
-                            onPressed: auth.loading ? null : _submit,
-                            child: auth.loading
-                                ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                                : const Text('Đăng nhập'),
-                          ),
-                          const SizedBox(height: 14),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(LucideIcons.shieldCheck, size: 14, color: c.success),
-                              const SizedBox(width: 6),
+                              const SizedBox(width: 7),
                               Flexible(
                                 child: Text(
-                                  'Bảo mật JWT · Keystore · OTP thiết bị mới',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(fontSize: 11.5, color: c.muted),
+                                  'Máy chủ: $host',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: c.textSub),
                                 ),
                               ),
-                            ],
+                              const SizedBox(width: 5),
+                              Icon(LucideIcons.slidersHorizontal, size: 12.5, color: c.muted),
+                            ]),
                           ),
-                        ],
+                        ),
                       ),
-                    ),
+                    ],
                   ),
-                ],
+                ),
               ),
-            ),
+            ],
           ),
         ),
       ),

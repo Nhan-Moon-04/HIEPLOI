@@ -16,6 +16,7 @@ const useChatStore = create((set, get) => ({
   unreadTotal: 0,
   ws: null,
   wsConnected: false,
+  _wsHasConnected: false,
   _wsRetries: 0,
   _wsReconnectTimer: null,
   loading: false,
@@ -38,7 +39,7 @@ const useChatStore = create((set, get) => ({
     const ws = new WebSocket(wsUrl);
 
     ws.onopen = () => {
-      set({ wsConnected: true, _wsRetries: 0 });
+      set({ wsConnected: true, _wsHasConnected: true, _wsRetries: 0 });
       clearTimeout(get()._wsReconnectTimer);
       console.log('[Chat WS] Connected');
       // Ping mỗi 30s để giữ connection
@@ -61,10 +62,11 @@ const useChatStore = create((set, get) => ({
     ws.onclose = (e) => {
       set({ wsConnected: false });
       clearInterval(ws._pingInterval);
-      // Auto reconnect với exponential backoff (tối đa 6 lần, dừng nếu đăng xuất/4001)
+      // Nếu chưa từng kết nối được (VD: proxy chưa bật WS upgrade), chỉ thử lại 1 lần để tránh spam console
       if (e.code !== 4001 && e.code !== 1000 && localStorage.getItem('access_token')) {
+        const maxRetries = get()._wsHasConnected ? 6 : 1;
         const retries = get()._wsRetries + 1;
-        if (retries <= 6) {
+        if (retries <= maxRetries) {
           const delay = Math.min(30000, 3000 * Math.pow(2, retries - 1));
           const timer = setTimeout(() => get().connectWS(), delay);
           set({ _wsRetries: retries, _wsReconnectTimer: timer });
@@ -85,7 +87,7 @@ const useChatStore = create((set, get) => ({
     if (ws) {
       clearInterval(ws._pingInterval);
       ws.close(1000);
-      set({ ws: null, wsConnected: false, _wsRetries: 0, _wsReconnectTimer: null });
+      set({ ws: null, wsConnected: false, _wsHasConnected: false, _wsRetries: 0, _wsReconnectTimer: null });
     }
   },
 

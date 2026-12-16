@@ -1527,8 +1527,11 @@ export default function MealAllowance() {
             placeholder="Lọc theo bộ phận"
             allowClear
             showSearch
+            filterOption={(input, option) =>
+              normalizeSearchText(option?.label || '').includes(normalizeSearchText(input))
+            }
             value={otDeptFilter}
-            onChange={setOtDeptFilter}
+            onChange={(v) => setOtDeptFilter(v ?? null)}
             style={{ width: 170 }}
             options={modalDepartments.map((d) => ({ value: d, label: d }))}
           />
@@ -1536,7 +1539,7 @@ export default function MealAllowance() {
             placeholder="Lọc theo ca"
             allowClear
             value={otShiftFilter}
-            onChange={setOtShiftFilter}
+            onChange={(v) => setOtShiftFilter(v ?? null)}
             style={{ width: 125 }}
             options={uniqueShiftCodes.map((c) => ({ value: c, label: `Ca ${c}` }))}
           />

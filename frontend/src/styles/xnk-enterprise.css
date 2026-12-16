@@ -459,6 +459,28 @@ body.dark .emp-add-btn.ant-btn-primary:hover {
 }
 
 /* ── 3. Matrix Tables (.ma-table / .sch-table) — Solid Sticky & Dark Parity ─ */
+.ma-scroll,
+.sch-scroll {
+  overscroll-behavior: contain;
+}
+
+.ma-scroll {
+  max-height: clamp(320px, calc(100vh - 385px), 780px);
+}
+
+.ma-cell-val {
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease !important;
+}
+
+.ma-cell-val--manual-night:hover,
+.ma-cell-val--manual-meal:hover,
+.ma-cell-val--ot-eligible:hover,
+.ma-cell-val--night-eligible:hover,
+.ma-cell-val--xnu-double-eligible:hover,
+.ma-cell-val--xnu-double-confirmed:hover {
+  transform: none !important;
+}
+
 .ma-table,
 .sch-table {
   color: var(--text-main) !important;

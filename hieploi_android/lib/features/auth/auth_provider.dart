@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/network/api_client.dart';
+import '../../core/utils/formatters.dart';
 
 const _kUserCacheKey = 'hl_cached_user';
 
@@ -32,14 +33,15 @@ class AuthUser {
   bool get isManager => isAdmin || isAccountant;
 
   String get displayName => (fullName != null && fullName!.trim().isNotEmpty) ? fullName!.trim() : username;
+  String get initials => Fmt.initials(displayName);
 
   factory AuthUser.fromJson(Map<String, dynamic> j) => AuthUser(
-        id: (j['id'] as num?)?.toInt() ?? 0,
+        id: Fmt.toInt(j['id']),
         username: j['username']?.toString() ?? '',
         fullName: j['full_name']?.toString(),
         email: j['email']?.toString(),
         role: j['role']?.toString() ?? 'worker',
-        employeeId: (j['employee_id'] as num?)?.toInt(),
+        employeeId: Fmt.toNum(j['employee_id'])?.toInt(),
         isActive: j['is_active'] == true,
         isSetupCompleted: j['is_setup_completed'] == true,
       );
@@ -184,7 +186,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
           otpRequired: true,
           otpSessionId: map['otp_session_id']?.toString(),
           emailHint: map['email_hint']?.toString(),
-          resendCooldownSecs: (map['resend_cooldown_secs'] as num?)?.toInt() ?? 120,
+          resendCooldownSecs: Fmt.toInt(map['resend_cooldown_secs'], 120),
         );
       }
 

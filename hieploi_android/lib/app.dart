@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/theme/app_theme.dart';
+import 'core/theme/appearance_provider.dart';
+import 'core/widgets/app_header_backdrop.dart';
+import 'core/widgets/ui_kit.dart';
 import 'features/auth/auth_provider.dart';
 import 'features/auth/login_screen.dart';
 import 'features/shell/app_shell.dart';
@@ -11,15 +14,15 @@ class HiepLoiApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final themeMode = ref.watch(themeModeProvider);
+    final appearance = ref.watch(appearanceProvider);
     final auth = ref.watch(authProvider);
 
     return MaterialApp(
       title: 'Hiệp Lợi HR',
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.light(),
-      darkTheme: AppTheme.dark(),
-      themeMode: themeMode,
+      theme: AppTheme.light(appearance),
+      darkTheme: AppTheme.dark(appearance),
+      themeMode: appearance.themeMode,
       locale: const Locale('vi', 'VN'),
       supportedLocales: const [
         Locale('vi', 'VN'),
@@ -42,45 +45,30 @@ class _SplashScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.c;
     return Scaffold(
-      body: Container(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: c.heroGradient,
-          ),
-        ),
+      body: AppHeaderBackdrop(
+        borderRadius: BorderRadius.zero,
         child: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                width: 68,
-                height: 68,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: Colors.white.withValues(alpha: 0.25)),
-                ),
-                child: const Text(
-                  'HL',
-                  style: TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w900, letterSpacing: -0.5),
-                ),
-              ),
-              const SizedBox(height: 16),
+              const BrandBadge(size: 74, translucent: true),
+              const SizedBox(height: 18),
               const Text(
                 'Hiệp Lợi HR',
-                style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800),
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.3,
+                ),
               ),
               const SizedBox(height: 6),
               Text(
-                'Đang xác thực phiên làm việc...',
-                style: TextStyle(color: Colors.white.withValues(alpha: 0.78), fontSize: 13),
+                'Đang đồng bộ phiên làm việc...',
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.80), fontSize: 13),
               ),
-              const SizedBox(height: 22),
+              const SizedBox(height: 24),
               const SizedBox(
                 width: 24,
                 height: 24,

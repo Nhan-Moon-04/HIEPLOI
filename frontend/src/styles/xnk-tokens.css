@@ -167,6 +167,7 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   touch-action: manipulation;
+  overscroll-behavior-y: none;
 }
 
 .skip-link {
@@ -199,15 +200,18 @@ body.dark .skip-link {
   outline-offset: 2px;
 }
 
-/* Reduced Motion Respect */
+/* Reduced Motion Respect — use `transition: none` (never `0.01ms` on `*`,
+   which forces transition-property: all and breaks Antd/rc-trigger popup alignment) */
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
   *,
   *::before,
   *::after {
+    transition: none !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
   }
 }
 

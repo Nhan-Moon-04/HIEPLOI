@@ -942,6 +942,8 @@ async def websocket_endpoint(
         try:
             user = await authenticate_access_token(token, db, request=None)
         except HTTPException:
+            # Accept before closing so RFC 6455 delivers custom code 4001 instead of HTTP 403/1006
+            await websocket.accept()
             await websocket.close(code=4001, reason="Phiên đăng nhập không hợp lệ hoặc đã bị thu hồi")
             return
         user_id = user.id

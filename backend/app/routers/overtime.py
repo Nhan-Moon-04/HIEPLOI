@@ -582,6 +582,7 @@ class OvertimeMonthResponse(BaseModel):
 @router.get("", response_model=OvertimeMonthResponse)
 async def get_overtime(
     month_key: str = Query(..., description="YYYY-MM"),
+    department: Optional[str] = None,
     ot_style: Optional[str] = Query("old", description="old or new"),
     db: AsyncSession = Depends(get_db),
     current_user: AppUser = Depends(get_current_user),
@@ -659,6 +660,8 @@ async def get_overtime(
         )
         if current_user.role == UserRole.WORKER:
             emp_q = emp_q.where(Employee.id == current_user.employee_id)
+        elif department:
+            emp_q = emp_q.where(Employee.department == department)
         emp_q = emp_q.order_by(Employee.employee_code)
         emp_result = await db.execute(emp_q)
         employees = emp_result.scalars().all()
