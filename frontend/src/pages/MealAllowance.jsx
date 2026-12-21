@@ -1356,7 +1356,7 @@ export default function MealAllowance() {
                     );
                   })}
                   <th className="ma-th ma-th--sum ma-th--blue">Bữa</th>
-                  <th className="ma-th ma-th--sum ma-th--blue">PC Đêm</th>
+                  <th className="ma-th ma-th--sum ma-th--purple">PC Đêm</th>
                   <th className="ma-th ma-th--sum ma-th--green">Tổng (đ)</th>
                 </tr>
               </thead>
@@ -1397,6 +1397,12 @@ export default function MealAllowance() {
                           }}
                           style={{
                             cursor: canEditCell ? 'pointer' : 'default',
+                            backgroundColor:
+                              cell?.status === 'forgot_scan'
+                                ? isDark
+                                  ? 'rgba(251,113,133,0.10)'
+                                  : 'rgba(254,226,226,0.55)'
+                                : undefined,
                           }}
                         >
                           {cell ? renderMealCell(cell, row.employee_id, row.full_name) : <span className="ma-cell-dot">·</span>}
@@ -1404,7 +1410,7 @@ export default function MealAllowance() {
                       );
                     })}
                     <td className="ma-td ma-td--sum ma-td--blue">{row.summary?.total_meal_count || 0}</td>
-                    <td className="ma-td ma-td--sum ma-td--blue">
+                    <td className="ma-td ma-td--sum ma-td--purple">
                       {row.summary?.total_night_allowance > 0
                         ? row.summary.total_night_allowance.toLocaleString('vi-VN')
                         : <span className="ma-cell-dot">–</span>}
