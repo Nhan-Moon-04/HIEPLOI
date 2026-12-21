@@ -800,7 +800,7 @@ export default function MealAllowanceDetail() {
           value={`${totals.totalNightAllowance.toLocaleString('vi-VN')} đ`}
           sub={nightRate > 0 ? `Mức ${nightRate.toLocaleString('vi-VN')} đ/ca` : 'Không áp dụng'}
           icon={<MoonOutlined />}
-          tone="purple"
+          tone="blue"
         />
         <KpiCard
           label="Tổng thực nhận"

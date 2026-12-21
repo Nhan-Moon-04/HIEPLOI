@@ -19,6 +19,7 @@ import {
   LogoutOutlined,
   ReloadOutlined,
   GlobalOutlined,
+  LayoutOutlined,
 } from '@ant-design/icons';
 import useAuthStore from '../stores/authStore';
 import useThemeStore from '../stores/themeStore';
@@ -31,6 +32,15 @@ const COLORS = [
   { name: 'Tím Hoàng Gia',         value: '#7209b7' },
   { name: 'Hổ Phách',              value: '#b45309' },
   { name: 'Đỏ Đô',                 value: '#be123c' },
+];
+
+const SIDEBAR_THEMES = [
+  { key: 'navy',   name: 'Xanh Hải Quân',  desc: 'Mặc định đậm',    bg: '#0c1d33', accent: '#5cb5f7', checkColor: '#fff' },
+  { key: 'light',  name: 'Sáng Tối Giản',  desc: 'Nền trắng sạch',  bg: '#ffffff', accent: '#154d86', checkColor: '#154d86' },
+  { key: 'blue',   name: 'Xanh Dương',     desc: 'Xanh đại dương',  bg: '#133e6e', accent: '#7dd3fc', checkColor: '#fff' },
+  { key: 'indigo', name: 'Xanh Chàm',      desc: 'Slate hiện đại',  bg: '#1e293b', accent: '#60a5fa', checkColor: '#fff' },
+  { key: 'slate',  name: 'Xám Than',       desc: 'Tối trung tính',  bg: '#18181b', accent: '#60a5fa', checkColor: '#fff' },
+  { key: 'teal',   name: 'Xanh Ngọc',      desc: 'Ngọc lục bảo',    bg: '#0b3b38', accent: '#5eead4', checkColor: '#fff' },
 ];
 
 const NAV_ITEMS = [
@@ -82,7 +92,7 @@ export default function Settings() {
     revokeSession,
     revokeAllOtherSessions,
   } = useAuthStore();
-  const { mode, primaryColor, setTheme } = useThemeStore();
+  const { mode, primaryColor, sidebarTheme, setTheme, setSidebarTheme } = useThemeStore();
   const [activeTab, setActiveTab] = useState('profile');
   const [profileLoading, setProfileLoading] = useState(false);
   const [otStyle, setOtStyle] = useState(() => localStorage.getItem('otCalculationStyle') || 'old');
@@ -508,7 +518,7 @@ export default function Settings() {
               {/* Colors */}
               <div className="st-card">
                 <div className="st-card-head">
-                  <FormatPainterOutlined className="st-card-icon st-card-icon--purple" />
+                  <FormatPainterOutlined className="st-card-icon" />
                   <div>
                     <div className="st-card-title">Màu chủ đạo</div>
                     <div className="st-card-desc">Áp dụng đồng bộ cho cả chế độ Sáng &amp; Tối</div>
@@ -530,6 +540,42 @@ export default function Settings() {
                       <span className="st-swatch-name">{c.name}</span>
                     </button>
                   ))}
+                </div>
+              </div>
+
+              {/* Sidebar Theme */}
+              <div className="st-card" style={{ gridColumn: '1 / -1' }}>
+                <div className="st-card-head">
+                  <LayoutOutlined className="st-card-icon" />
+                  <div>
+                    <div className="st-card-title">Theme thanh Sidebar</div>
+                    <div className="st-card-desc">Tùy chọn màu sắc cho thanh điều hướng bên trái</div>
+                  </div>
+                </div>
+                <div className="st-sb-grid">
+                  {SIDEBAR_THEMES.map((t) => {
+                    const active = (sidebarTheme || 'navy') === t.key;
+                    return (
+                      <button
+                        type="button"
+                        key={t.key}
+                        className={`st-sb-option${active ? ' st-sb-option--active' : ''}`}
+                        onClick={() => {
+                          setSidebarTheme(t.key);
+                          message.success(`Đã đổi thanh sidebar sang "${t.name}"`);
+                        }}
+                      >
+                        <span className="st-sb-preview" style={{ background: t.bg }}>
+                          <span className="st-sb-preview-accent" style={{ background: t.accent }} />
+                          {active && <CheckOutlined style={{ color: t.checkColor, fontSize: 11 }} />}
+                        </span>
+                        <span className="st-sb-meta">
+                          <div className="st-sb-name">{t.name}</div>
+                          <div className="st-sb-desc">{t.desc}</div>
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </div>

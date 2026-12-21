@@ -1019,7 +1019,7 @@ export default function MealAllowance() {
             </div>
           )}
           {hasActiveManual && !isXnuDoubleConfirmed && (
-            <div className="ma-tooltip-row" style={{ color: '#a78bfa', fontWeight: 600, marginTop: 2 }}>
+            <div className="ma-tooltip-row" style={{ color: '#60a5fa', fontWeight: 600, marginTop: 2 }}>
               ★ Tăng ca thủ công
             </div>
           )}
@@ -1130,7 +1130,7 @@ export default function MealAllowance() {
     dateRange[0]?.date() === 1 && dateRange[1]?.isSame(dateRange[0]?.endOf('month'), 'day');
 
   return (
-    <div className="hl-page">
+    <div className="hl-page ma-page-full">
       <PageHeader
         title="Tiền ăn & Phụ cấp ca đêm"
         chips={
@@ -1214,7 +1214,7 @@ export default function MealAllowance() {
           value={`${totalNight.toLocaleString('vi-VN')} đ`}
           sub={`Mức ${nightAllowanceRate.toLocaleString('vi-VN')} đ/ca`}
           icon={<MoonOutlined />}
-          tone="purple"
+          tone="blue"
         />
         <KpiCard
           label="Tổng thực chi kỳ này"
@@ -1355,7 +1355,7 @@ export default function MealAllowance() {
                     );
                   })}
                   <th className="ma-th ma-th--sum ma-th--blue">Bữa</th>
-                  <th className="ma-th ma-th--sum ma-th--purple">PC Đêm</th>
+                  <th className="ma-th ma-th--sum ma-th--blue">PC Đêm</th>
                   <th className="ma-th ma-th--sum ma-th--green">Tổng (đ)</th>
                 </tr>
               </thead>
@@ -1409,7 +1409,7 @@ export default function MealAllowance() {
                       );
                     })}
                     <td className="ma-td ma-td--sum ma-td--blue">{row.summary?.total_meal_count || 0}</td>
-                    <td className="ma-td ma-td--sum ma-td--purple">
+                    <td className="ma-td ma-td--sum ma-td--blue">
                       {row.summary?.total_night_allowance > 0
                         ? row.summary.total_night_allowance.toLocaleString('vi-VN')
                         : <span className="ma-cell-dot">–</span>}
@@ -1428,10 +1428,6 @@ export default function MealAllowance() {
             </table>
           </div>
         )}
-      </div>
-
-      <div className="ma-footer-hint">
-        * Click vào tên nhân viên để xem phiếu chi tiết tiền ăn &amp; chụp ảnh gửi Zalo · Double-click ô đã thêm OT thủ công để chỉnh sửa nhanh.
       </div>
 
       {/* ═══════════════════════════════════════════════════════════════════════
@@ -1763,7 +1759,7 @@ export default function MealAllowance() {
 
       {/* Night allowance modal */}
       <Modal
-        title={<><MoonOutlined style={{ color: 'var(--hl-purple)', marginRight: 8 }} />Cấu hình phụ cấp ca đêm</>}
+        title={<><MoonOutlined style={{ color: 'var(--brand-primary)', marginRight: 8 }} />Cấu hình phụ cấp ca đêm</>}
         open={nightModal}
         onCancel={() => setNightModal(false)}
         footer={null}
@@ -1854,7 +1850,7 @@ export default function MealAllowance() {
               <div>
                 <span style={{ color: 'var(--text-muted)', fontSize: 12.5 }}>Trạng thái: </span>
                 {editManualTarget.cell.has_manual_xot
-                  ? <Tag color="purple">Tăng ca thủ công</Tag>
+                  ? <Tag color="blue">Tăng ca thủ công</Tag>
                   : <Tag>Tính toán tự động</Tag>}
               </div>
             </div>

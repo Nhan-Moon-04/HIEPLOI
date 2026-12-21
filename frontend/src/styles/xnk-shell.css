@@ -87,7 +87,7 @@
   border-radius: 7px !important;
   background: var(--sb-active-accent) !important;
   border: 1px solid rgba(114, 185, 245, 0.36);
-  color: #08111f !important;
+  color: var(--sb-badge-text, #08111f) !important;
   display: flex;
   align-items: center;
   justify-content: center;

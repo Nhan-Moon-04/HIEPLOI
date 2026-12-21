@@ -465,7 +465,67 @@ body.dark .emp-add-btn.ant-btn-primary:hover {
 }
 
 .ma-scroll {
-  max-height: clamp(320px, calc(100vh - 385px), 780px);
+  max-height: clamp(360px, calc(100vh - 290px), 1000px);
+}
+
+/* Full-viewport height layout for Meal Allowance matrix table */
+.ml-page:has(.ma-page-full) {
+  padding-bottom: 10px !important;
+}
+
+.ma-page-full {
+  height: calc(100vh - var(--header-height) - 24px);
+  min-height: 540px;
+}
+
+.ma-page-full .ma-table-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 0 !important;
+}
+
+.ma-page-full .ma-scroll {
+  flex: 1;
+  min-height: 0;
+  max-height: none !important;
+}
+
+@media (max-width: 960px) {
+  .ma-page-full {
+    height: auto;
+    min-height: 0;
+  }
+  .ma-page-full .ma-scroll {
+    max-height: 70vh !important;
+  }
+}
+
+/* Blue palette for night-shift meal cells (replaces legacy purple) */
+.ma-cell-val--night {
+  color: #154d86 !important;
+  background: #dbeafe !important;
+}
+
+.ma-cell-val--manual-night {
+  color: #154d86 !important;
+  background: #dbeafe !important;
+  border: 1.5px dashed #2563eb !important;
+  box-shadow: 0 0 4px rgba(37, 99, 235, 0.18) !important;
+}
+
+[data-theme="dark"] .ma-cell-val--night,
+body.dark .ma-cell-val--night {
+  color: #93c5fd !important;
+  background: rgba(59, 130, 246, 0.18) !important;
+}
+
+[data-theme="dark"] .ma-cell-val--manual-night,
+body.dark .ma-cell-val--manual-night {
+  color: #93c5fd !important;
+  background: rgba(59, 130, 246, 0.2) !important;
+  border-color: #60a5fa !important;
 }
 
 .ma-cell-val {
@@ -1046,6 +1106,80 @@ body.dark .st-swatch--active,
 body.dark .st-swatch--active .st-swatch-name {
   color: var(--text-main) !important;
   font-weight: 700 !important;
+}
+
+/* Sidebar Theme Picker Cards in Settings */
+.st-sb-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.st-sb-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border-color);
+  background: var(--bg-subtle);
+  color: var(--text-main);
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: var(--transition-ui);
+}
+
+.st-sb-option:hover {
+  border-color: var(--brand-primary);
+  background: var(--row-hover);
+}
+
+.st-sb-option--active {
+  border-color: var(--brand-primary);
+  background: var(--brand-primary-light);
+}
+
+.st-sb-preview {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  flex-shrink: 0;
+  border: 1px solid rgba(15, 23, 42, 0.18);
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.st-sb-preview-accent {
+  position: absolute;
+  left: 0;
+  top: 5px;
+  bottom: 5px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+}
+
+.st-sb-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.st-sb-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-main);
+  line-height: 1.25;
+}
+
+.st-sb-desc {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Muted text contrast harmonization across legacy classes (WCAG AA) */

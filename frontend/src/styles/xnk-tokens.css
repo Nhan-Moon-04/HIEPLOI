@@ -67,6 +67,7 @@
   --sb-active-bg: rgba(79, 163, 227, 0.17);
   --sb-active-text: #ffffff;
   --sb-active-accent: #5cb5f7;
+  --sb-badge-text: #08111f;
   --sb-border: rgba(148, 179, 212, 0.14);
 
   /* Compact Desktop ERP Dimensions */
@@ -149,6 +150,7 @@ body.dark {
   --sb-active-bg: rgba(88, 170, 240, 0.16);
   --sb-active-text: #ffffff;
   --sb-active-accent: #58aaf0;
+  --sb-badge-text: #08111f;
   --sb-border: #19263b;
 
   --shadow-xs: 0 1px 1px rgba(0, 0, 0, 0.3);
@@ -156,6 +158,91 @@ body.dark {
   --shadow-md: 0 6px 16px -3px rgba(0, 0, 0, 0.5);
   --shadow-dropdown: 0 12px 28px -4px rgba(0, 0, 0, 0.65);
   --shadow-floating: 0 20px 44px -8px rgba(0, 0, 0, 0.76);
+}
+
+/* ── Customizable Sidebar Theme Presets (Settings -> Giao diện) ─────────── */
+[data-sidebar-theme="light"] {
+  --sb-bg: #ffffff;
+  --sb-surface: #f6f8fb;
+  --sb-text: #374151;
+  --sb-text-hover: #111827;
+  --sb-muted: #6b7280;
+  --sb-hover: #f1f5f9;
+  --sb-active-bg: var(--brand-primary-light);
+  --sb-active-text: var(--brand-primary);
+  --sb-active-accent: var(--brand-primary);
+  --sb-badge-text: #ffffff;
+  --sb-border: #dbe2eb;
+}
+
+[data-theme="dark"][data-sidebar-theme="light"] {
+  --sb-bg: #111b2e;
+  --sb-surface: #162338;
+  --sb-text: #cbd5e1;
+  --sb-text-hover: #ffffff;
+  --sb-muted: #8fa3bc;
+  --sb-hover: rgba(255, 255, 255, 0.06);
+  --sb-active-bg: var(--brand-primary-soft);
+  --sb-active-text: #ffffff;
+  --sb-active-accent: var(--brand-primary);
+  --sb-badge-text: #08111f;
+  --sb-border: #22324b;
+}
+
+[data-sidebar-theme="blue"] {
+  --sb-bg: #133e6e;
+  --sb-surface: #1a4d85;
+  --sb-text: #d6e6f8;
+  --sb-text-hover: #ffffff;
+  --sb-muted: #8db5df;
+  --sb-hover: rgba(255, 255, 255, 0.1);
+  --sb-active-bg: rgba(255, 255, 255, 0.18);
+  --sb-active-text: #ffffff;
+  --sb-active-accent: #7dd3fc;
+  --sb-badge-text: #0c2647;
+  --sb-border: rgba(255, 255, 255, 0.15);
+}
+
+[data-sidebar-theme="slate"] {
+  --sb-bg: #18181b;
+  --sb-surface: #27272a;
+  --sb-text: #d4d4d8;
+  --sb-text-hover: #ffffff;
+  --sb-muted: #8a8a93;
+  --sb-hover: rgba(255, 255, 255, 0.07);
+  --sb-active-bg: rgba(96, 165, 250, 0.18);
+  --sb-active-text: #ffffff;
+  --sb-active-accent: #60a5fa;
+  --sb-badge-text: #09090b;
+  --sb-border: rgba(255, 255, 255, 0.1);
+}
+
+[data-sidebar-theme="teal"] {
+  --sb-bg: #0b3b38;
+  --sb-surface: #124d49;
+  --sb-text: #bfe3df;
+  --sb-text-hover: #ffffff;
+  --sb-muted: #7bb2ac;
+  --sb-hover: rgba(255, 255, 255, 0.08);
+  --sb-active-bg: rgba(45, 212, 191, 0.2);
+  --sb-active-text: #ffffff;
+  --sb-active-accent: #5eead4;
+  --sb-badge-text: #062825;
+  --sb-border: rgba(153, 226, 216, 0.16);
+}
+
+[data-sidebar-theme="indigo"] {
+  --sb-bg: #1e293b;
+  --sb-surface: #273549;
+  --sb-text: #cbd5e1;
+  --sb-text-hover: #ffffff;
+  --sb-muted: #8496ad;
+  --sb-hover: rgba(255, 255, 255, 0.075);
+  --sb-active-bg: rgba(96, 165, 250, 0.18);
+  --sb-active-text: #ffffff;
+  --sb-active-accent: #60a5fa;
+  --sb-badge-text: #0f172a;
+  --sb-border: rgba(148, 163, 184, 0.16);
 }
 
 /* Base Body & Accessibility Primitives */

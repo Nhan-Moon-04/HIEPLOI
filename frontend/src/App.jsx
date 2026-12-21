@@ -47,10 +47,11 @@ function PrivateRoute({ children }) {
 }
 
 export default function App() {
-  const { mode, primaryColor } = useThemeStore();
+  const { mode, primaryColor, sidebarTheme } = useThemeStore();
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', mode);
+    document.documentElement.setAttribute('data-sidebar-theme', sidebarTheme || 'navy');
     document.body.className = mode === 'dark' ? 'dark' : '';
     if (primaryColor) {
       document.documentElement.style.setProperty('--hl-primary', primaryColor);
@@ -63,7 +64,7 @@ export default function App() {
     if (metaTheme) {
       metaTheme.setAttribute('content', mode === 'dark' ? '#0b1220' : '#eef2f6');
     }
-  }, [mode, primaryColor]);
+  }, [mode, primaryColor, sidebarTheme]);
 
   return (
     <ConfigProvider theme={getThemeConfig(mode, primaryColor)} locale={viVN}>
