@@ -26,12 +26,10 @@ import useThemeStore from '../stores/themeStore';
 import { PageHeader } from '../components/Common/PageShell';
 
 const COLORS = [
-  { name: 'Xanh Hàng Hải (Chuẩn)', value: '#154d86' },
-  { name: 'Xanh Ngọc Cảng',        value: '#0d736b' },
-  { name: 'Xanh MISA',             value: '#276EF1' },
-  { name: 'Tím Hoàng Gia',         value: '#7209b7' },
-  { name: 'Hổ Phách',              value: '#b45309' },
-  { name: 'Đỏ Đô',                 value: '#be123c' },
+  { name: 'Xanh Dương (Chuẩn)', value: '#2563eb' },
+  { name: 'Xanh Hải Quân',      value: '#154d86' },
+  { name: 'Xanh Ngọc Trầm',     value: '#0f766e' },
+  { name: 'Xám Chì (Tối giản)', value: '#334155' },
 ];
 
 const SIDEBAR_THEMES = [

@@ -1148,44 +1148,45 @@ export default function MealAllowance() {
           !isWorker && (
             <>
               <Button
-                icon={<ThunderboltOutlined />}
+                icon={<ThunderboltOutlined style={{ color: eligibleList.length > 0 ? 'var(--hl-orange)' : undefined }} />}
                 onClick={() => openOtManagerModal('eligible')}
-                type={eligibleList.length > 0 ? 'default' : 'default'}
-                style={
-                  eligibleList.length > 0
-                    ? { borderColor: 'var(--hl-orange)', color: 'var(--hl-orange)', background: 'var(--hl-orange-light)' }
-                    : undefined
-                }
               >
-                Quản lý OT{eligibleList.length > 0 ? ` (${eligibleList.length})` : ''}
+                Quản lý OT
+                {eligibleList.length > 0 && (
+                  <span className="hl-action-count hl-action-count--orange">{eligibleList.length}</span>
+                )}
               </Button>
               {addedOtList.length > 0 && (
                 <Button
-                  icon={<CheckCircleOutlined />}
+                  icon={<CheckCircleOutlined style={{ color: 'var(--hl-green)' }} />}
                   onClick={() => openOtManagerModal('added')}
-                  style={{ borderColor: 'var(--hl-green)', color: 'var(--hl-green)', background: 'var(--hl-green-light)' }}
                 >
-                  Đã thêm ({addedOtList.length})
+                  Đã thêm
+                  <span className="hl-action-count hl-action-count--green">{addedOtList.length}</span>
                 </Button>
               )}
               {irregularList.length > 0 && (
                 <Button
-                  icon={<ExclamationCircleOutlined />}
+                  icon={
+                    <ExclamationCircleOutlined
+                      style={{ color: pendingIrregulars.length > 0 ? 'var(--hl-red)' : 'var(--hl-green)' }}
+                    />
+                  }
                   onClick={() => {
                     setApprovalTab('pending');
                     setApprovalSearch('');
                     setSelectedApprovalKeys(pendingIrregulars.map((r) => r.key));
                     setApprovalModal(true);
                   }}
-                  style={
-                    pendingIrregulars.length > 0
-                      ? { borderColor: 'var(--hl-red)', color: 'var(--hl-red)', background: 'var(--hl-red-light)' }
-                      : { borderColor: 'var(--hl-green)', color: 'var(--hl-green)', background: 'var(--hl-green-light)' }
-                  }
                 >
-                  {pendingIrregulars.length > 0
-                    ? `Duyệt giờ BT (${pendingIrregulars.length})`
-                    : `Giờ BT đã duyệt (${approvedIrregulars.length})`}
+                  {pendingIrregulars.length > 0 ? 'Duyệt giờ BT' : 'Giờ BT đã duyệt'}
+                  <span
+                    className={`hl-action-count ${
+                      pendingIrregulars.length > 0 ? 'hl-action-count--red' : 'hl-action-count--green'
+                    }`}
+                  >
+                    {pendingIrregulars.length > 0 ? pendingIrregulars.length : approvedIrregulars.length}
+                  </span>
                 </Button>
               )}
               {user?.role === 'admin' && (
@@ -1396,12 +1397,6 @@ export default function MealAllowance() {
                           }}
                           style={{
                             cursor: canEditCell ? 'pointer' : 'default',
-                            backgroundColor:
-                              cell?.status === 'forgot_scan'
-                                ? isDark
-                                  ? 'rgba(251,113,133,0.10)'
-                                  : 'rgba(254,226,226,0.55)'
-                                : undefined,
                           }}
                         >
                           {cell ? renderMealCell(cell, row.employee_id, row.full_name) : <span className="ma-cell-dot">·</span>}

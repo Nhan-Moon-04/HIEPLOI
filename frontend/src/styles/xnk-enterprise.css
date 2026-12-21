@@ -107,18 +107,12 @@
   background: var(--bg-surface);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-xs);
   transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
 .hl-kpi-card::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 3px;
-  background: var(--kpi-accent, var(--brand-primary));
+  display: none;
 }
 
 .hl-kpi-card:hover {
@@ -188,14 +182,39 @@
 .hl-kpi-icon {
   width: 34px;
   height: 34px;
-  border-radius: 9px;
-  background: var(--kpi-soft, var(--brand-primary-light));
-  color: var(--kpi-accent, var(--brand-primary));
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 16px;
+  font-size: 15px;
   flex-shrink: 0;
+}
+
+.hl-kpi-card--blue .hl-kpi-icon {
+  background: var(--brand-primary-light);
+  border-color: transparent;
+  color: var(--brand-primary);
+}
+
+.hl-kpi-card--green .hl-kpi-icon {
+  background: var(--hl-green-light);
+  border-color: transparent;
+  color: var(--hl-green);
+}
+
+.hl-kpi-card--orange .hl-kpi-icon {
+  background: var(--hl-orange-light);
+  border-color: transparent;
+  color: var(--hl-orange);
+}
+
+.hl-kpi-card--red .hl-kpi-icon {
+  background: var(--hl-red-light);
+  border-color: transparent;
+  color: var(--hl-red);
 }
 
 /* Quick Filter Pills */
@@ -409,15 +428,27 @@ body.dark .emp-add-btn.ant-btn-primary:hover {
 .emp-avatar,
 .ma-avatar,
 .ed-avatar {
-  background: linear-gradient(135deg, #0c1d33, var(--brand-primary)) !important;
-  color: #ffffff !important;
+  background: #e2e8f0 !important;
+  color: #334155 !important;
+  border: 1px solid #cbd5e1 !important;
+}
+
+[data-theme="dark"] .emp-avatar,
+body.dark .emp-avatar,
+[data-theme="dark"] .ma-avatar,
+body.dark .ma-avatar,
+[data-theme="dark"] .ed-avatar,
+body.dark .ed-avatar {
+  background: #1e293b !important;
+  color: #cbd5e1 !important;
+  border: 1px solid #334155 !important;
 }
 
 .emp-code,
 .ma-td--code,
 .sch-td--code {
-  color: var(--brand-primary) !important;
-  font-weight: 700 !important;
+  color: var(--text-muted) !important;
+  font-weight: 600 !important;
 }
 
 .emp-dept {
@@ -502,30 +533,149 @@ body.dark .emp-add-btn.ant-btn-primary:hover {
   }
 }
 
-/* Blue palette for night-shift meal cells (replaces legacy purple) */
+/* Restrained, low-saturation ledger palette for Meal Allowance cells & summary columns */
+.ma-cell-val {
+  color: #0f5132 !important;
+  background: #ecfdf5 !important;
+  border: 1px solid #d1fae5 !important;
+  font-weight: 700 !important;
+}
+
+.ma-cell-val--double {
+  color: #1d4ed8 !important;
+  background: #eff6ff !important;
+  border: 1px solid #dbeafe !important;
+}
+
 .ma-cell-val--night {
-  color: #154d86 !important;
-  background: #dbeafe !important;
+  color: #0369a1 !important;
+  background: #f0f9ff !important;
+  border: 1px solid #bae6fd !important;
 }
 
 .ma-cell-val--manual-night {
-  color: #154d86 !important;
-  background: #dbeafe !important;
-  border: 1.5px dashed #2563eb !important;
-  box-shadow: 0 0 4px rgba(37, 99, 235, 0.18) !important;
+  color: #1d4ed8 !important;
+  background: #eff6ff !important;
+  border: 1.5px dashed #3b82f6 !important;
+  box-shadow: none !important;
+}
+
+.ma-cell-val--manual-meal {
+  color: #0f5132 !important;
+  background: #ecfdf5 !important;
+  border: 1.5px dashed #10b981 !important;
+  box-shadow: none !important;
+}
+
+.ma-th--blue,
+.ma-th--green,
+.ma-th--purple {
+  background: var(--bg-subtle) !important;
+  color: var(--text-secondary) !important;
+}
+
+.ma-td--blue,
+.ma-td--purple {
+  background: var(--bg-subtle) !important;
+  color: var(--text-main) !important;
+}
+
+.ma-td--green {
+  background: var(--bg-subtle) !important;
+  color: var(--text-main) !important;
+}
+
+.ma-td--total {
+  color: var(--text-main) !important;
+  font-weight: 800 !important;
+}
+
+[data-theme="dark"] .ma-cell-val,
+body.dark .ma-cell-val {
+  color: #6ee7b7 !important;
+  background: rgba(16, 185, 129, 0.14) !important;
+  border-color: rgba(16, 185, 129, 0.25) !important;
+}
+
+[data-theme="dark"] .ma-cell-val--double,
+body.dark .ma-cell-val--double {
+  color: #93c5fd !important;
+  background: rgba(59, 130, 246, 0.16) !important;
+  border-color: rgba(59, 130, 246, 0.28) !important;
 }
 
 [data-theme="dark"] .ma-cell-val--night,
 body.dark .ma-cell-val--night {
-  color: #93c5fd !important;
-  background: rgba(59, 130, 246, 0.18) !important;
+  color: #7dd3fc !important;
+  background: rgba(14, 165, 233, 0.16) !important;
+  border-color: rgba(14, 165, 233, 0.28) !important;
 }
 
 [data-theme="dark"] .ma-cell-val--manual-night,
 body.dark .ma-cell-val--manual-night {
   color: #93c5fd !important;
-  background: rgba(59, 130, 246, 0.2) !important;
+  background: rgba(59, 130, 246, 0.18) !important;
   border-color: #60a5fa !important;
+}
+
+[data-theme="dark"] .ma-th--blue,
+body.dark .ma-th--blue,
+[data-theme="dark"] .ma-th--green,
+body.dark .ma-th--green,
+[data-theme="dark"] .ma-td--blue,
+body.dark .ma-td--blue,
+[data-theme="dark"] .ma-td--green,
+body.dark .ma-td--green {
+  background: var(--bg-subtle) !important;
+  color: var(--text-main) !important;
+}
+
+/* Subtle dot badge for calm header action buttons */
+.hl-action-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  margin-left: 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.hl-action-count--orange {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.hl-action-count--green {
+  background: #d1fae5;
+  color: #047857;
+}
+
+.hl-action-count--red {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+[data-theme="dark"] .hl-action-count--orange,
+body.dark .hl-action-count--orange {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fcd34d;
+}
+
+[data-theme="dark"] .hl-action-count--green,
+body.dark .hl-action-count--green {
+  background: rgba(16, 185, 129, 0.2);
+  color: #6ee7b7;
+}
+
+[data-theme="dark"] .hl-action-count--red,
+body.dark .hl-action-count--red {
+  background: rgba(244, 63, 94, 0.2);
+  color: #fda4af;
 }
 
 .ma-cell-val {

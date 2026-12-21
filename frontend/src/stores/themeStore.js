@@ -1,13 +1,13 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-const DEFAULT_PRIMARY = '#154d86';
+const DEFAULT_PRIMARY = '#2563eb';
 
 const useThemeStore = create(
   persist(
     (set, get) => ({
       mode: 'light', // 'light' | 'dark'
-      primaryColor: DEFAULT_PRIMARY, // XNK Precision Maritime Deep Blue
+      primaryColor: DEFAULT_PRIMARY, // Clean Enterprise Blue
       sidebarTheme: 'navy', // 'navy' | 'light' | 'blue' | 'slate' | 'teal' | 'indigo'
       toggle: () => set({ mode: get().mode === 'light' ? 'dark' : 'light' }),
       setMode: (mode) => set({ mode }),
@@ -22,14 +22,15 @@ const useThemeStore = create(
     }),
     {
       name: 'hieploi-theme',
-      version: 2,
+      version: 3,
       migrate: (persistedState, version) => {
         if (!persistedState) return persistedState;
         const next = { ...persistedState };
-        if (version < 2) {
-          // Reset legacy purple/indigo primary colors to Maritime Blue once
+        if (version < 3) {
+          // Reset gaudy legacy colors (purple/red/amber) to Clean Enterprise Blue
+          const allowed = ['#2563eb', '#154d86', '#0f766e', '#334155'];
           const prev = String(next.primaryColor || '').toLowerCase();
-          if (!prev || prev === '#7209b7' || prev === '#4361ee') {
+          if (!allowed.includes(prev)) {
             next.primaryColor = DEFAULT_PRIMARY;
           }
           if (!next.sidebarTheme) {

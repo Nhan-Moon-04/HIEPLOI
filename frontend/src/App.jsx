@@ -55,9 +55,10 @@ export default function App() {
     document.body.className = mode === 'dark' ? 'dark' : '';
     if (primaryColor) {
       document.documentElement.style.setProperty('--hl-primary', primaryColor);
+      const low = primaryColor.toLowerCase();
       document.documentElement.style.setProperty(
         '--hl-primary-dark',
-        primaryColor.toLowerCase() === '#154d86' ? '#58aaf0' : primaryColor
+        low === '#154d86' || low === '#2563eb' || low === '#334155' ? '#60a5fa' : primaryColor
       );
     }
     const metaTheme = document.querySelector('meta[name="theme-color"]');

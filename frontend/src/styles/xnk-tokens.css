@@ -33,11 +33,11 @@
   --hl-purple: #6d28d9;
   --hl-purple-light: #f3e8ff;
 
-  --brand-primary: var(--hl-primary, #154d86);
-  --brand-primary-hover: #0e3a68;
-  --brand-primary-light: #ebf3fb;
-  --brand-primary-soft: rgba(21, 77, 134, 0.08);
-  --brand-primary-ring: rgba(21, 77, 134, 0.2);
+  --brand-primary: var(--hl-primary, #2563eb);
+  --brand-primary-hover: color-mix(in srgb, var(--brand-primary) 86%, #000000);
+  --brand-primary-light: color-mix(in srgb, var(--brand-primary) 10%, #ffffff);
+  --brand-primary-soft: color-mix(in srgb, var(--brand-primary) 8%, transparent);
+  --brand-primary-ring: color-mix(in srgb, var(--brand-primary) 22%, transparent);
   --brand-navy: #0c1d33;
   --brand-navy-hover: #132c4c;
 
